@@ -64,8 +64,8 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** `scripts/check` is the single gate: gofmt, `go vet`, staticcheck, `go fix -diff`, tests with the race detector, govulncheck, and the hackathon's own rules in `scripts/check-repo`. Git hooks, CI and the agent's hooks call it; `AGENTS.md` keeps only what a script cannot check.
 - **Why:** a rule that must always hold belongs in something that fails loudly, and one script means people, agents and CI cannot disagree about what passing is. Trade-off: each commit takes a few seconds longer, and the Bash scripts need care of their own (shellcheck).
 - **Agent's role:** the agent proposed the layers and wrote the scripts. Before relying on the hooks it fed them input that must be rejected: a fake key, an e-mail, a home path, a trailer for a decision that does not exist. I had asked for quality over speed, so the gates came before the features.
-- **Commits:** filled in as I go
-- **Looking back:** written before I submit
+- **Commits:** `1117368`, then the agent guide and Claude Code hooks
+- **Looking back:** noted on day 4: the first version of the agent hooks locked the session. The two guards fail closed and the scripts had been written without the executable bit, so every shell command and every edit was refused, including the ones that would have fixed it. The agent could not repair that with its own tools; it ran one `chmod` in my terminal panel and told me. Lesson: a gate gets its test before it is switched on. The rest is written before I submit.
 
 ## Anything else
 
