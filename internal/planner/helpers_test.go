@@ -52,6 +52,12 @@ func smallWorld(t *testing.T, skills ...string) world {
 	return world{t: t, c: c}
 }
 
+// in returns the world for a subtest, so that a helper that fails stops the
+// subtest it was called from and not its parent.
+func (w world) in(t *testing.T) world {
+	return world{t: t, c: w.c}
+}
+
 func (w world) id(name string) catalog.SkillID {
 	w.t.Helper()
 	s, ok := w.c.Lookup(name)

@@ -118,7 +118,7 @@ type stage struct {
 // rank decides which of two free stages goes first; lower wins.
 type rank struct {
 	pin   int // position among the pinned skills, or their count when not pinned
-	depth int // 0 for the first stretch of a skill, 1 for a later one
+	depth int // 0 for a stretch that starts below the first level the goal stops the skill at, 1 from there on
 	goal  int // position of the skill in the gap
 }
 
@@ -149,6 +149,7 @@ func buildStages(c *catalog.Catalog, req Request, gap Gap) []stage {
 		}
 	}
 
+	firstStop := firstStops(c, req)
 	var stages []stage
 	first := make(map[catalog.SkillID]int) // where each skill's stages begin
 	for goal, n := range gap.Needs {
@@ -162,14 +163,22 @@ func buildStages(c *catalog.Catalog, req Request, gap Gap) []stage {
 		}
 		first[n.Skill] = len(stages)
 		from := n.Have
-		for depth, to := range mergeStops(skill, stops[n.Skill]) {
+		for _, to := range mergeStops(skill, stops[n.Skill]) {
+			// Where the stretch starts decides, not where it ends: someone
+			// who already has what builds on a skill takes that skill from
+			// nothing to its target in one stretch, and that stretch is
+			// still the skill's first.
+			depth := 0
+			if stop, ok := firstStop[n.Skill]; ok && from >= stop {
+				depth = 1 // further than the rest of the plan needs
+			}
 			stages = append(stages, stage{
 				step: Step{
 					Skill: n.Skill, From: from, To: to,
 					Origin: n.Origin, NeededBy: n.NeededBy,
 					Pinned: pin < len(req.First),
 				},
-				own:   rank{pin: pin, depth: min(depth, 1), goal: goal},
+				own:   rank{pin: pin, depth: depth, goal: goal},
 				place: len(stages),
 			})
 			from = to
@@ -189,13 +198,13 @@ func buildStages(c *catalog.Catalog, req Request, gap Gap) []stage {
 			if req.Have[r.Skill].Level >= r.Level {
 				continue
 			}
-			start, planned := first[r.Skill]
+			begin, planned := first[r.Skill]
 			if !planned {
 				s.step.Unmet = append(s.step.Unmet, r)
 				continue
 			}
 			// The stretch of the prerequisite that reaches the level needed.
-			for j := start; j < len(stages) && stages[j].step.Skill == r.Skill; j++ {
+			for j := begin; j < len(stages) && stages[j].step.Skill == r.Skill; j++ {
 				if stages[j].step.To >= r.Level {
 					s.deps = append(s.deps, j)
 					s.step.After = append(s.step.After, stages[j].step.Key())
@@ -205,6 +214,46 @@ func buildStages(c *catalog.Catalog, req Request, gap Gap) []stage {
 		}
 	}
 	return stages
+}
+
+// firstStops returns, for every skill of a goal, the first level the goal
+// makes it stop at: the level other skills build on, when going on from
+// there is worth a step of its own, and the level wanted otherwise. A
+// stretch that starts at that level or above takes the skill further than
+// the rest of the plan needs, and waits its turn.
+//
+// It works from the goal and the catalog alone, as if the person knew
+// nothing. A rank that looked at what is still open would change as steps
+// get done: with Go at intermediate, taking it to advanced would look like
+// the first stretch of Go and jump the queue. What comes next must not
+// depend on how far the person has come.
+func firstStops(c *catalog.Catalog, req Request) map[catalog.SkillID]catalog.Level {
+	levels := make(map[catalog.SkillID][]catalog.Level)
+	seen := make(map[catalog.SkillID]bool)
+
+	var walk func(id catalog.SkillID)
+	walk = func(id catalog.SkillID) {
+		if seen[id] || slices.Contains(req.Dropped, id) {
+			return
+		}
+		seen[id] = true
+		skill, _ := c.Skill(id)
+		for _, r := range skill.Requires {
+			levels[r.Skill] = append(levels[r.Skill], r.Level)
+			walk(r.Skill)
+		}
+	}
+	for _, t := range slices.Concat(req.Targets, req.Added) {
+		levels[t.Skill] = append(levels[t.Skill], t.Level)
+		walk(t.Skill)
+	}
+
+	first := make(map[catalog.SkillID]catalog.Level, len(levels))
+	for id, stops := range levels {
+		skill, _ := c.Skill(id)
+		first[id] = mergeStops(skill, stops)[0]
+	}
+	return first
 }
 
 // mergeStops sorts the levels a skill has to stop at and drops the lower

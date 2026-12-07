@@ -1,6 +1,7 @@
 package planner_test
 
 import (
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -245,11 +246,120 @@ func TestPlanOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			w := w.in(t)
 			path := w.plan(tt.req)
 			w.checkPath(tt.req, path)
 			if got := w.steps(path); !slices.Equal(got, tt.want) {
 				t.Errorf("steps = %v, want %v", got, tt.want)
 			}
+		})
+	}
+}
+
+func TestPlanStartsWithASkillEvenWhenWhatBuildsOnItIsKnown(t *testing.T) {
+	t.Parallel()
+	// Tool needs Lang at intermediate, so for a newcomer Lang stops there
+	// and goes on to advanced at the end. Someone who has Tool already has
+	// no reason to stop: Lang is one stretch from nothing to advanced. That
+	// stretch is still the first of the goal's first skill, and must not be
+	// ranked as if it were the deepening that comes last.
+	w := smallWorld(t,
+		"Lang 80",
+		"Tool 20 Lang:intermediate",
+		"Other 20",
+	)
+	targets := w.targets("Lang:advanced", "Tool:intermediate", "Other:intermediate")
+
+	tests := []struct {
+		name string
+		have map[catalog.SkillID]planner.Holding
+		want []string
+	}{
+		{
+			name: "a newcomer comes back to the language at the end",
+			want: []string{"Lang→intermediate", "Tool→intermediate", "Other→intermediate", "Lang→advanced"},
+		},
+		{
+			name: "with the tool known, the language is one stretch and comes first",
+			have: w.have("Tool:intermediate"),
+			want: []string{"Lang→advanced", "Other→intermediate"},
+		},
+		{
+			name: "from the level the plan stops at, going on is the deepening",
+			have: w.have("Lang:intermediate"),
+			want: []string{"Tool→intermediate", "Other→intermediate", "Lang→advanced"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := w.in(t)
+			req := planner.Request{Have: tt.have, Targets: targets}
+			path := w.plan(req)
+			w.checkPath(req, path)
+			if got := w.steps(path); !slices.Equal(got, tt.want) {
+				t.Errorf("steps = %v, want %v", got, tt.want)
+			}
+			w.checkOrderHolds(req, path)
+		})
+	}
+}
+
+// Where a skill first stops is read off the goal as it stands: a skill the
+// person left out makes no other skill stop, and one the person added does.
+func TestPlanStopsASkillWhereTheGoalAsItStandsBuildsOnIt(t *testing.T) {
+	t.Parallel()
+	w := smallWorld(t,
+		"Lang 80",
+		"Tool 20 Lang:intermediate",
+		"Other 20",
+	)
+	have := w.have("Lang:intermediate")
+
+	tests := []struct {
+		name string
+		req  planner.Request
+		want []string
+	}{
+		{
+			name: "with the tool in the goal, going on with the language waits",
+			req:  planner.Request{Have: have, Targets: w.targets("Lang:advanced", "Tool:beginner", "Other:beginner")},
+			want: []string{"Tool→beginner", "Other→beginner", "Lang→advanced"},
+		},
+		{
+			name: "with the tool left out, nothing builds on the language and it keeps its place",
+			req: planner.Request{
+				Have:    have,
+				Targets: w.targets("Lang:advanced", "Tool:beginner", "Other:beginner"),
+				Dropped: w.ids("Tool"),
+			},
+			want: []string{"Lang→advanced", "Other→beginner"},
+		},
+		{
+			name: "a tool the person added makes the language wait as well",
+			req: planner.Request{
+				Have:    have,
+				Targets: w.targets("Lang:advanced", "Other:beginner"),
+				Added:   w.targets("Tool:beginner"),
+			},
+			want: []string{"Other→beginner", "Tool→beginner", "Lang→advanced"},
+		},
+		{
+			name: "without the tool, the language keeps its place",
+			req:  planner.Request{Have: have, Targets: w.targets("Lang:advanced", "Other:beginner")},
+			want: []string{"Lang→advanced", "Other→beginner"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := w.in(t)
+			path := w.plan(tt.req)
+			w.checkPath(tt.req, path)
+			if got := w.steps(path); !slices.Equal(got, tt.want) {
+				t.Errorf("steps = %v, want %v", got, tt.want)
+			}
+			w.checkOrderHolds(tt.req, path)
 		})
 	}
 }
@@ -286,6 +396,7 @@ func TestCredit(t *testing.T) {
 
 	t.Run("a skill learned earlier on the path shortens a later one", func(t *testing.T) {
 		t.Parallel()
+		w := w.in(t)
 		req := planner.Request{
 			Have:    w.have("SQL:intermediate:4"),
 			Targets: w.targets("PostgreSQL:intermediate", "MySQL:intermediate"),
@@ -313,6 +424,7 @@ func TestCredit(t *testing.T) {
 
 	t.Run("the same skills in the other order cost the same in all", func(t *testing.T) {
 		t.Parallel()
+		w := w.in(t)
 		// Both databases are in one family with one share, so which of
 		// the two is learned first must not change the total.
 		forward := w.plan(planner.Request{
@@ -333,6 +445,7 @@ func TestCredit(t *testing.T) {
 
 	t.Run("credit is capped and stops at intermediate", func(t *testing.T) {
 		t.Parallel()
+		w := w.in(t)
 		req := planner.Request{
 			Have:    w.have("TypeScript:expert:10"),
 			Targets: w.targets("JavaScript:advanced"),
@@ -353,6 +466,7 @@ func TestCredit(t *testing.T) {
 
 	t.Run("years of use add weight, up to three", func(t *testing.T) {
 		t.Parallel()
+		w := w.in(t)
 		effort := func(holding string) time.Duration {
 			path := w.plan(planner.Request{Have: w.have(holding), Targets: w.targets("Kotlin:intermediate")})
 			return path.Steps[0].Effort
@@ -365,6 +479,7 @@ func TestCredit(t *testing.T) {
 
 	t.Run("at most three sources count", func(t *testing.T) {
 		t.Parallel()
+		w := w.in(t)
 		path := w.plan(planner.Request{
 			Have:    w.have("Java:expert:9", "Python:expert:9", "PHP:expert:9", "C#:expert:9", "Kotlin:expert:9"),
 			Targets: w.targets("Golang:beginner"),
@@ -389,6 +504,7 @@ func TestPlanEveryPreset(t *testing.T) {
 		for who, have := range profiles {
 			t.Run(preset.ID+"/"+who, func(t *testing.T) {
 				t.Parallel()
+				w := w.in(t)
 				req := planner.Request{Have: have}
 				for _, r := range preset.Requires {
 					req.Targets = append(req.Targets, planner.Target(r))
@@ -402,7 +518,36 @@ func TestPlanEveryPreset(t *testing.T) {
 				if have == nil && len(path.Steps) < len(preset.Requires) {
 					t.Errorf("a newcomer gets %d steps for %d skills", len(path.Steps), len(preset.Requires))
 				}
+				w.checkOrderHolds(req, path)
 			})
+		}
+	}
+}
+
+// checkOrderHolds works through a path one step at a time and makes sure
+// that finishing a step never reshuffles what is left. "What comes next"
+// is only worth something if it is still true after the next step.
+//
+// It takes the steps in the order of the path. Someone who finishes a later
+// step first may see the rest move: a skill whose prerequisite is suddenly
+// out of the way can go ahead of a step the goal ranks below it.
+func (w world) checkOrderHolds(req planner.Request, path planner.Path) {
+	w.t.Helper()
+
+	have := maps.Clone(req.Have)
+	if have == nil {
+		have = make(map[catalog.SkillID]planner.Holding)
+	}
+	req.Have = have
+	for len(path.Steps) > 0 {
+		done, rest := path.Steps[0], w.steps(planner.Path{Steps: path.Steps[1:]})
+		known := have[done.Skill]
+		known.Level = done.To
+		have[done.Skill] = known
+
+		path = w.plan(req)
+		if got := w.steps(path); !slices.Equal(got, rest) {
+			w.t.Fatalf("after %s the path is\n%v\nwant what was left of it\n%v", w.steps(planner.Path{Steps: []planner.Step{done}})[0], got, rest)
 		}
 	}
 }
