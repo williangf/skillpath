@@ -21,6 +21,7 @@ form for you; fix what it reports instead of skipping it.
 
 ```
 internal/catalog   the skill graph: the kit's skills.json plus a curated overlay
+internal/planner   pure functions: gap, ordered path with hours, calendar, plan diff
 docs/challenge     the brief and the stack tiers, copied from the kit
 .worklog           the decision log that is judged with the code
 scripts .githooks  the gate: scripts/check and the hackathon's own rules

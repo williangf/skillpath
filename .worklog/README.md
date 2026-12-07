@@ -75,6 +75,17 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** the file is embedded byte for byte. `curriculum.json` sits beside it with three things the file lacks: prerequisites with a minimum level, hours to reach intermediate, and which skills shorten others, each with a note on what carries over. It also adds 16 skills (the Far-tier languages, sub-skills of Go and Kotlin) and the ready-made goals.
 - **Why:** with the parent as prerequisite, everyone learning Kotlin would be sent through Android first. Asking the LLM each time would make the core of a plan slow, different on every run and unavailable whenever the call fails; data in a file is checked once and can be tested. Trade-off: the hours and shares are estimates, kept in one file that is easy to argue with and to change.
 - **Agent's role:** the agent noticed that `parent_id` is a taxonomy while double-checking the brief, proposed the overlay and drafted every number in it. It wrote the loader to report all the mistakes in the file at once, and that caught a duplicate alias in its own first draft. I have not reviewed the individual estimates yet.
+- **Commits:** `363a6bd`
+- **Looking back:** written before I submit
+### D4. Compute the path from the profile every time and never store it
+
+- **When:** day 4
+- **Area:** planning, domain model
+- **Context:** the brief asks for the order of the missing skills, when a step is done, what comes next and what happens when the path changes. A path that is saved and then edited step by step has to be repaired after every change to the profile or the goal.
+- **Options considered:** store the path as rows and patch it on each change; let the LLM write the path and keep its answer; make the path a pure function of profile, goal and catalog and recompute it on every read.
+- **Choice:** `planner.Plan` is a pure function. It follows prerequisites, orders the steps (what I pinned, then every skill to the level others build on before any skill goes deeper, then the goal's own order) and estimates hours from the catalog, minus credit for related skills I already know. Only facts are stored: skills, goal, sessions, finished steps. The last plan shown is kept as a snapshot and compared with the new one.
+- **Why:** "what happens if the path changes" stops being a feature to build: every change recomputes the path, and the difference from the snapshot is the answer. The same input always gives the same plan, which the tests rely on: every ready-made goal is planned for two profiles and checked for order. Trade-off: there is no free drag-and-drop order; pinning a skill is the only way to move it.
+- **Agent's role:** the agent proposed the pure-function design and the ordering rules, and wrote the planner and its tests. The numbers in it (how much longer each level takes, the 20 hours that justify visiting a skill twice, the cap on credit) are the agent's judgment; I have not tuned them.
 - **Commits:** the commit that adds this entry; later ones are added as they land
 - **Looking back:** written before I submit
 
