@@ -66,6 +66,7 @@ The first command should list the commits for that decision. The second should s
 - **Agent's role:** the agent proposed the layers and wrote the scripts. Before relying on the hooks it fed them input that must be rejected: a fake key, an e-mail, a home path, a trailer for a decision that does not exist. I had asked for quality over speed, so the gates came before the features.
 - **Commits:** `1117368`, `2b279b6`
 - **Looking back:** noted on day 4: the first version of the agent hooks locked the session. The two guards fail closed and the scripts had been written without the executable bit, so every shell command and every edit was refused, including the ones that would have fixed it. The agent could not repair that with its own tools; it ran one `chmod` in my terminal panel and told me. Lesson: a gate gets its test before it is switched on. The rest is written before I submit.
+
 ### D3. Keep the hackathon skill file as it is and curate what it does not say
 
 - **When:** day 4
@@ -77,6 +78,7 @@ The first command should list the commits for that decision. The second should s
 - **Agent's role:** the agent noticed that `parent_id` is a taxonomy while double-checking the brief, proposed the overlay and drafted every number in it. It wrote the loader to report all the mistakes in the file at once, and that caught a duplicate alias in its own first draft. I have not reviewed the individual estimates yet.
 - **Commits:** `363a6bd`
 - **Looking back:** written before I submit
+
 ### D4. Compute the path from the profile every time and never store it
 
 - **When:** day 4
@@ -86,6 +88,18 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** `planner.Plan` is a pure function. It follows prerequisites, orders the steps (what I pinned, then every skill to the level others build on before any skill goes deeper, then the goal's own order) and estimates hours from the catalog, minus credit for related skills I already know. Only facts are stored: skills, goal, sessions, finished steps. The last plan shown is kept as a snapshot and compared with the new one.
 - **Why:** "what happens if the path changes" stops being a feature to build: every change recomputes the path, and the difference from the snapshot is the answer. The same input always gives the same plan, which the tests rely on: every ready-made goal is planned for two profiles and checked for order. Trade-off: there is no free drag-and-drop order; pinning a skill is the only way to move it.
 - **Agent's role:** the agent proposed the pure-function design and the ordering rules, and wrote the planner and its tests. The numbers in it (how much longer each level takes, the 20 hours that justify visiting a skill twice, the cap on credit) are the agent's judgment; I have not tuned them.
+- **Commits:** `a5c132f`, `b38c4e6`, `0719c1b`, `6358a5e`
+- **Looking back:** noted on day 4: the first ordering rule ranked a step by what was still open, so the steps that were left could trade places each time one was finished. A test of the progress service caught one case and an independent review a second. The rule now reads the goal as if I knew nothing, and the tests work through every ready-made goal one step at a time to check that what is left never reorders. The rest is written before I submit.
+
+### D5. A step is done when I say so, measured against a stated level
+
+- **When:** day 4
+- **Area:** progress, domain model
+- **Context:** the brief asks the service to tell when a step is done and what comes next. Hours are the only thing it can measure, and they are an estimate: I can sit through 40 hours and still not be able to build anything, or get there in 15.
+- **Options considered:** close a step by itself once its planned hours are logged; have the LLM quiz me and grade the answers; let me close the step against a written milestone for the level, with the logged hours as a signal.
+- **Choice:** every level has a milestone in plain words (intermediate: "you can build and debug a small feature on your own"). I log study time per skill; a step shows hours against its estimate and says when the planned time is in, but only I close it, by marking it done or by raising that level on my profile. Each change goes into the goal's history with what it did to the plan: steps added or removed, hours, and how far the finish date moved.
+- **Why:** closing on hours would reward time spent, not ability. A graded quiz would put an LLM call inside a core capability, and progress would stop whenever that call fails. Trade-off: the service trusts my own judgment of my level.
+- **Agent's role:** I left this design to the agent. It proposed the model and wrote the service and its tests against an in-memory store. It also made the days that pass without study a history entry of their own, so the next thing I do is not blamed for them. Before the commit a second agent, given the files and not the reasoning, found eight defects in behaviour: raising a level on the profile left its steps open, and a session could be dated before the goal existed. The first agent fixed each with a test, then changed the code one line at a time (46 changes) to see that a test notices. I have not walked through this by hand yet.
 - **Commits:** the commit that adds this entry; later ones are added as they land
 - **Looking back:** written before I submit
 
