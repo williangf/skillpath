@@ -35,45 +35,25 @@ The first command should list the commits for that decision. The second should s
 
 | | |
 |---|---|
-| Stack you built in | |
+| Stack you built in | Go 1.27 |
 | Interface (API, CLI, UI, other) | |
-| Coding agent(s) and model(s) | |
+| Coding agent(s) and model(s) | Claude Code (desktop app) with Claude Fable 5.2 |
 | LLM used in the agent feature | |
 | Extensions built, if any | |
 
 ## Decisions
 
-Copy the block below once per decision.
+### D1. Build in Go, not Kotlin or Java
 
-### D1. Title of the decision
-
-- **When:** day 1, 2, 3, 4 or 5
-- **Area:** for example architecture, data, testing, tooling, interface, agent setup
-- **Context:** what problem or question you faced
-- **Options considered:** the alternatives you weighed, at least two
-- **Choice:** what you went with
-- **Why:** the reasons, including trade-offs you accepted
-- **Agent's role:** what you asked your coding agent to do here, and where you steered, corrected or overruled it
-- **Commits:** short hashes of the commits tagged `Decision: D1`, filled in as you go
-- **Looking back:** would you decide the same way? What would you change with more time?
-
----
-
-### Example
-
-*Delete this example before you submit.*
-
-### D1. Use one shared formatter config instead of editor defaults
-
-- **When:** day 1
-- **Area:** tooling
-- **Context:** files written by the agent and by me were formatted differently, which made diffs noisy.
-- **Options considered:** rely on editor defaults; add a formatter with a config file in the repo.
-- **Choice:** a formatter with a config file, run before every commit.
-- **Why:** clean diffs make the agent's changes easier to review. Trade-off: one extra setup step.
-- **Agent's role:** I asked the agent to add the config and reformat the repo, then checked that only whitespace changed.
-- **Commits:** `a1b2c3d`, `e4f5a6b`
-- **Looking back:** same choice. I'd set it up before the first commit next time.
+- **When:** day 4
+- **Area:** stack
+- **Context:** my distance tier is Medium, which allows Go, Kotlin or Java. I started on day 4 of 5, so the stack also had to be one where a small service is quick to build and easy to read.
+- **Options considered:** Go; Kotlin with Ktor; Java with Spring Boot.
+- **Choice:** Go 1.27, standard library first.
+- **Why:** entries are scored on idiomatic code, and Go's idioms are few, explicit and checked by its own tools (`gofmt`, `go vet`, `go fix`). One binary runs with `go run`, with no build system to learn first. Trade-off: no framework hands me a structure, so the layout is mine to get right.
+- **Agent's role:** I asked the agent to summarise the brief and propose a plan. It compared the three stacks against my background and the scoring, and recommended Go. Before any code I asked it to double-check its own analysis: it re-read the kit, the kit's git history and the organizers' answers in Slack, and tried the toolchain and libraries locally. Then I confirmed Go.
+- **Commits:** filled in as I go
+- **Looking back:** written before I submit
 
 ## Anything else
 
