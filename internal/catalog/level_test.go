@@ -72,6 +72,23 @@ func TestLevelTextRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLevelString(t *testing.T) {
+	t.Parallel()
+
+	want := map[catalog.Level]string{
+		catalog.None:         "none",
+		catalog.Beginner:     "beginner",
+		catalog.Intermediate: "intermediate",
+		catalog.Advanced:     "advanced",
+		catalog.Expert:       "expert",
+	}
+	for level, name := range want {
+		if got := level.String(); got != name {
+			t.Errorf("Level(%d).String() = %q, want %q", int(level), got, name)
+		}
+	}
+}
+
 func TestLevelIsItsNameInJSON(t *testing.T) {
 	t.Parallel()
 

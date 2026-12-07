@@ -2,6 +2,7 @@ package catalog
 
 import (
 	_ "embed" // for the two data files below
+	"fmt"
 	"iter"
 	"slices"
 	"strings"
@@ -115,13 +116,13 @@ func (c *Catalog) Skill(id SkillID) (Skill, bool) {
 	return c.skills[i], true
 }
 
-// Name returns the name of a skill, or a placeholder that still identifies
-// it when the ID is unknown. It is meant for messages, not for logic.
+// Name returns the name of a skill, or "skill 42" when the catalog has no
+// skill with that ID. It is meant for messages, not for logic.
 func (c *Catalog) Name(id SkillID) string {
 	if s, ok := c.Skill(id); ok {
 		return s.Name
 	}
-	return "unknown skill"
+	return fmt.Sprintf("skill %d", id)
 }
 
 // Lookup finds a skill by name or alias, ignoring case and extra spaces.

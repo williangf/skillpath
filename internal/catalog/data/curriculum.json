@@ -5,7 +5,7 @@
     {"name": "Python", "hours": 70, "keywords": ["python"]},
     {"name": "Java", "hours": 100, "keywords": ["java"]},
     {"name": "Kotlin", "hours": 80, "keywords": ["kotlin"]},
-    {"name": "Golang", "hours": 80, "aliases": ["Go"], "keywords": ["golang", "goroutines"]},
+    {"name": "Golang", "hours": 80, "aliases": ["Go"], "keywords": ["golang"]},
     {"name": "PHP", "hours": 60, "keywords": ["php"]},
     {"name": "C#", "hours": 90, "aliases": ["CSharp", "C Sharp"], "keywords": ["c#", "csharp"]},
     {"name": "C++", "hours": 150, "aliases": ["Cpp"], "keywords": ["c++"]},
@@ -164,6 +164,8 @@
     {"from": "PostgreSQL", "to": "SQL", "share": 0.7, "note": "Working with one engine already taught most of standard SQL."},
     {"from": "MySQL", "to": "SQL", "share": 0.7, "note": "Working with one engine already taught most of standard SQL."},
     {"from": "MSSQL", "to": "SQL", "share": 0.7, "note": "Working with one engine already taught most of standard SQL."},
+    {"from": "Oracle", "to": "SQL", "share": 0.7, "note": "Working with one engine already taught most of standard SQL."},
+    {"from": "SQLite", "to": "SQL", "share": 0.7, "note": "Working with one engine already taught most of standard SQL."},
     {"from": "MongoDB", "to": "NoSQL", "share": 0.7, "note": "Document modelling in one store covers most of the general ideas."}
   ],
 
@@ -187,6 +189,7 @@
     {"id": "stack-csharp", "kind": "stack", "title": "C# (.NET)", "summary": "Enough C# and .NET to build, test and ship a small service.", "requires": [{"skill": "C#", "level": "intermediate"}, {"skill": ".NET Core", "level": "beginner"}, {"skill": "Unit Testing", "level": "beginner"}]},
     {"id": "stack-php", "kind": "stack", "title": "PHP", "summary": "Enough PHP to build, test and ship a small application.", "requires": [{"skill": "PHP", "level": "intermediate"}, {"skill": "Laravel", "level": "beginner"}, {"skill": "Unit Testing", "level": "beginner"}]},
     {"id": "stack-rust", "kind": "stack", "title": "Rust", "summary": "Enough Rust to write and test a small program with confidence in the borrow checker.", "requires": [{"skill": "Rust", "level": "intermediate"}, {"skill": "Unit Testing", "level": "beginner"}]},
-    {"id": "stack-elixir", "kind": "stack", "title": "Elixir", "summary": "Enough Elixir to write and test a small concurrent program.", "requires": [{"skill": "Elixir", "level": "intermediate"}, {"skill": "Unit Testing", "level": "beginner"}]}
+    {"id": "stack-elixir", "kind": "stack", "title": "Elixir", "summary": "Enough Elixir to write and test a small concurrent program.", "requires": [{"skill": "Elixir", "level": "intermediate"}, {"skill": "Unit Testing", "level": "beginner"}]},
+    {"id": "stack-clojure", "kind": "stack", "title": "Clojure", "summary": "Enough Clojure to write and test a small program in a functional style.", "requires": [{"skill": "Clojure", "level": "intermediate"}, {"skill": "Unit Testing", "level": "beginner"}]}
   ]
 }

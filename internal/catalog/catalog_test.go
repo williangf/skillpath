@@ -1,6 +1,7 @@
 package catalog_test
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"os"
 	"slices"
@@ -198,19 +199,14 @@ func TestTransfers(t *testing.T) {
 		t.Errorf("Figma shortens Go by %v, want 0", got)
 	}
 
-	if !slices.IsSortedFunc(transfers, func(a, b catalog.Transfer) int {
-		switch {
-		case a.Share > b.Share:
-			return -1
-		case a.Share < b.Share:
-			return 1
-		}
-		return 0
-	}) {
-		t.Errorf("Transfers(Golang) is not strongest first: %+v", transfers)
-	}
-
 	for s := range c.Skills() {
+		// Strongest first, and by name among equals: the order must be the
+		// same on every start, whatever order the maps were walked in.
+		if list := c.Transfers(s.ID); !slices.IsSortedFunc(list, func(a, b catalog.Transfer) int {
+			return cmp.Or(cmp.Compare(b.Share, a.Share), cmp.Compare(c.Name(a.From), c.Name(b.From)))
+		}) {
+			t.Errorf("Transfers(%s) is not strongest first, then by name: %+v", s.Name, list)
+		}
 		for _, tr := range c.Transfers(s.ID) {
 			if tr.To != s.ID || tr.From == s.ID {
 				t.Errorf("Transfers(%s) holds a transfer from %s to %s", s.Name, c.Name(tr.From), c.Name(tr.To))
@@ -259,6 +255,15 @@ func TestPresets(t *testing.T) {
 	}
 	if _, ok := c.Preset("no-such-preset"); ok {
 		t.Error(`Preset("no-such-preset") found something`)
+	}
+}
+
+func TestNameOfAnUnknownSkillStillIdentifiesIt(t *testing.T) {
+	t.Parallel()
+	c := load(t)
+
+	if got, want := c.Name(424242), "skill 424242"; got != want {
+		t.Errorf("Name(424242) = %q, want %q", got, want)
 	}
 }
 

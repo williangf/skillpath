@@ -35,7 +35,7 @@ type (
 		ID       SkillID              `json:"id"`
 		Name     string               `json:"name"`
 		Parent   string               `json:"parent"`
-		Hours    float64              `json:"hours"`
+		Hours    int                  `json:"hours"`
 		Aliases  []string             `json:"aliases"`
 		Keywords []string             `json:"keywords"`
 		Requires []overlayRequirement `json:"requires"`
@@ -74,6 +74,10 @@ type (
 
 var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// maxHours is the longest a single skill may take to reach intermediate.
+// Anything above it is a typing mistake, or several skills under one name.
+const maxHours = 1000
+
 // Parse builds a catalog from the hackathon's skill file and a curated
 // overlay. The overlay is edited by hand, so Parse reports every problem it
 // finds instead of stopping at the first one.
@@ -99,6 +103,7 @@ func Parse(kit, curriculum []byte) (*Catalog, error) {
 	b.addTransfers(curated.Transfers)
 	b.addFamilies(curated.Families)
 	b.addPresets(curated.Presets)
+	b.checkParents()
 	b.checkCycles()
 
 	if err := errors.Join(b.errs...); err != nil {
@@ -194,10 +199,10 @@ func (b *builder) addCurated(entries []overlaySkill) {
 		if s == nil {
 			continue
 		}
-		if e.Hours <= 0 {
-			b.failf("overlay: %q needs hours above zero", e.Name)
+		if e.Hours <= 0 || e.Hours > maxHours {
+			b.failf("overlay: %q needs hours above zero and up to %d", e.Name, maxHours)
 		}
-		s.Effort = time.Duration(e.Hours * float64(time.Hour))
+		s.Effort = time.Duration(e.Hours) * time.Hour
 
 		switch {
 		case e.Parent == "":
@@ -208,6 +213,10 @@ func (b *builder) addCurated(entries []overlaySkill) {
 		}
 
 		for _, alias := range e.Aliases {
+			if fold(alias) == "" {
+				b.failf("overlay: %q has an empty alias", e.Name)
+				continue
+			}
 			if owner, taken := b.labels[fold(alias)]; taken {
 				b.failf("overlay: alias %q of %q already means %q", alias, e.Name, b.skills[owner].Name)
 				continue
@@ -331,10 +340,23 @@ func (b *builder) addFamilies(families []overlayFamily) {
 	}
 }
 
-// requires reports whether skill lists prerequisite among its requirements.
+// requires reports whether prerequisite has to be known before skill, be it
+// directly or through other skills. It runs before the check for cycles, so
+// it remembers where it has been.
 func (b *builder) requires(skill, prerequisite SkillID) bool {
-	s := b.skills[skill]
-	return s != nil && slices.ContainsFunc(s.Requires, func(r Requirement) bool { return r.Skill == prerequisite })
+	seen := make(map[SkillID]bool)
+	var walk func(id SkillID) bool
+	walk = func(id SkillID) bool {
+		s := b.skills[id]
+		if s == nil || seen[id] {
+			return false
+		}
+		seen[id] = true
+		return slices.ContainsFunc(s.Requires, func(r Requirement) bool {
+			return r.Skill == prerequisite || walk(r.Skill)
+		})
+	}
+	return walk(skill)
 }
 
 func (b *builder) addPresets(named []overlayPreset) {
@@ -367,6 +389,24 @@ func kindRank(k PresetKind) int {
 		return 0
 	}
 	return 1
+}
+
+// checkParents makes sure the categories form a tree: following Parent from
+// any skill has to end at a skill without one.
+func (b *builder) checkParents() {
+	for _, id := range slices.Sorted(maps.Keys(b.skills)) {
+		seen := map[SkillID]bool{id: true}
+		for at := b.skills[id].Parent; at != 0; at = b.skills[at].Parent {
+			if b.skills[at] == nil {
+				break // reported where the parent was read
+			}
+			if seen[at] {
+				b.failf("categories form a loop through %q", b.skills[at].Name)
+				return // one loop is enough to report
+			}
+			seen[at] = true
+		}
+	}
 }
 
 // checkCycles makes sure no skill requires itself through other skills,
@@ -411,15 +451,25 @@ func (b *builder) checkCycles() {
 }
 
 // catalog freezes what was collected.
+//
+// Every slice a caller can reach is clipped to its length. A catalog is
+// shared, and appending to a slice with room to spare would write into
+// memory the next caller sees too.
 func (b *builder) catalog() *Catalog {
 	c := &Catalog{
 		skills:    make([]Skill, 0, len(b.skills)),
 		byID:      make(map[SkillID]int, len(b.skills)),
 		byName:    b.labels,
 		transfers: make(map[SkillID][]Transfer),
-		presets:   b.presets,
+		presets:   slices.Clip(b.presets),
+	}
+	for i := range c.presets {
+		c.presets[i].Requires = slices.Clip(c.presets[i].Requires)
 	}
 	for _, s := range b.skills {
+		s.Requires = slices.Clip(s.Requires)
+		s.Aliases = slices.Clip(s.Aliases)
+		s.Keywords = slices.Clip(s.Keywords)
 		c.skills = append(c.skills, *s)
 	}
 	slices.SortFunc(c.skills, func(x, y Skill) int {
@@ -432,10 +482,13 @@ func (b *builder) catalog() *Catalog {
 	for _, t := range b.pairs {
 		c.transfers[t.To] = append(c.transfers[t.To], t)
 	}
-	for _, list := range c.transfers {
+	for to, list := range c.transfers {
+		// The name settles ties, so that the order never depends on the
+		// order a map happened to be walked in.
 		slices.SortFunc(list, func(x, y Transfer) int {
 			return cmp.Or(cmp.Compare(y.Share, x.Share), cmp.Compare(c.Name(x.From), c.Name(y.From)))
 		})
+		c.transfers[to] = slices.Clip(list)
 	}
 	return c
 }

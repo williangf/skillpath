@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/williangf/skillpath/internal/catalog"
 )
@@ -45,17 +46,20 @@ func TestParse(t *testing.T) {
 		t.Errorf("Len() = %d, want 4", c.Len())
 	}
 
-	delta, ok := c.Lookup("delta")
-	if !ok || !delta.Curated || delta.ID != 10001 {
-		t.Fatalf("Lookup(delta) = %+v, %t; want the curated skill 10001", delta, ok)
+	fourth, ok := c.Lookup("delta")
+	if !ok || !fourth.Curated || fourth.ID != 10001 {
+		t.Fatalf("Lookup(delta) = %+v, %t; want the curated skill 10001", fourth, ok)
 	}
-	if gamma, _ := c.Lookup("Gamma"); delta.Parent != gamma.ID {
-		t.Errorf("Delta has parent %d, want Gamma (%d)", delta.Parent, gamma.ID)
+	if third, _ := c.Lookup("Gamma"); fourth.Parent != third.ID {
+		t.Errorf("Delta has parent %d, want Gamma (%d)", fourth.Parent, third.ID)
+	}
+	if got, want := fourth.Effort, 5*time.Hour; got != want {
+		t.Errorf("Delta takes %v, want %v", got, want)
 	}
 
-	alpha, _ := c.Lookup("a")
+	first, _ := c.Lookup("a")
 	shares := map[string]float64{}
-	for _, tr := range c.Transfers(alpha.ID) {
+	for _, tr := range c.Transfers(first.ID) {
 		shares[c.Name(tr.From)] = tr.Share
 	}
 	// Gamma is set by name. Beta requires Alpha, and the family still lets
@@ -63,11 +67,64 @@ func TestParse(t *testing.T) {
 	if len(shares) != 2 || shares["Gamma"] != 0.5 || shares["Beta"] != 0.2 {
 		t.Errorf("what shortens Alpha = %v, want Gamma 0.5 and Beta 0.2", shares)
 	}
-	beta, _ := c.Lookup("Beta")
-	for _, tr := range c.Transfers(beta.ID) {
-		if tr.From == alpha.ID {
+	second, _ := c.Lookup("Beta")
+	for _, tr := range c.Transfers(second.ID) {
+		if tr.From == first.ID {
 			t.Error("Alpha is a prerequisite of Beta and must not shorten it as well")
 		}
+	}
+}
+
+// Two families can hold the same pair of skills. The stronger link wins,
+// whichever family the file lists first.
+func TestParseKeepsTheStrongerFamily(t *testing.T) {
+	t.Parallel()
+
+	const (
+		weak   = `{"name": "weak", "share": 0.2, "note": "A little.", "members": ["Alpha", "Gamma"]}`
+		strong = `{"name": "strong", "share": 0.5, "note": "A lot.", "members": ["Alpha", "Gamma"]}`
+	)
+	for _, families := range []string{weak + ", " + strong, strong + ", " + weak} {
+		c, err := catalog.Parse([]byte(smallKit), []byte(overlay(
+			[]string{alpha, beta, gamma}, `"families": [`+families+`]`,
+		)))
+		if err != nil {
+			t.Fatalf("Parse() error: %v", err)
+		}
+		first, _ := c.Lookup("Alpha")
+		got := c.Transfers(first.ID)
+		if len(got) != 1 || got[0].Share != 0.5 || got[0].Note != "A lot." {
+			t.Errorf("with families %s:\nwhat shortens Alpha = %+v, want one transfer of 0.5", families, got)
+		}
+	}
+}
+
+// A catalog is shared by every request. Appending to a slice it handed out
+// must give the caller a copy, never write where the next caller reads.
+func TestCatalogSlicesHaveNoRoomToAppendInto(t *testing.T) {
+	t.Parallel()
+	c := load(t)
+
+	for s := range c.Skills() {
+		if cap(s.Requires) != len(s.Requires) || cap(s.Aliases) != len(s.Aliases) || cap(s.Keywords) != len(s.Keywords) {
+			t.Errorf("%s hands out a slice with spare capacity", s.Name)
+		}
+		if list := c.Transfers(s.ID); cap(list) != len(list) {
+			t.Errorf("Transfers(%s) has spare capacity", s.Name)
+		}
+	}
+	for p := range c.Presets() {
+		if cap(p.Requires) != len(p.Requires) {
+			t.Errorf("preset %q hands out a slice with spare capacity", p.ID)
+		}
+	}
+
+	role, _ := c.Preset("go-backend-developer")
+	mine := append(role.Requires, catalog.Requirement{Skill: 1, Level: catalog.Beginner})
+	again, _ := c.Preset("go-backend-developer")
+	_ = append(again.Requires, catalog.Requirement{Skill: 2, Level: catalog.Expert})
+	if got := mine[len(mine)-1]; got.Skill != 1 {
+		t.Errorf("a second caller overwrote what the first one appended: %+v", got)
 	}
 }
 
@@ -100,6 +157,37 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			want:    `ID 1 is used by "Alpha" and "Beta"`,
 		},
 		{
+			name:    "skill file has an ID outside its range",
+			kit:     `[{"id": 0, "name": "Alpha", "parent_id": null}]`,
+			overlay: overlay([]string{alpha}, ""),
+			want:    `"Alpha" has ID 0, outside 1 to 9999`,
+		},
+		{
+			name:    "skill file has a skill without a name",
+			kit:     `[{"id": 1, "name": " ", "parent_id": null}]`,
+			overlay: overlay(nil, ""),
+			want:    "skill 1 has no name",
+		},
+		{
+			name:    "skill file repeats a name",
+			kit:     `[{"id": 1, "name": "Alpha", "parent_id": null}, {"id": 2, "name": "alpha", "parent_id": null}]`,
+			overlay: overlay([]string{alpha}, ""),
+			want:    `the name "alpha" is used by skills 1 and 2`,
+		},
+		{
+			name:    "skill file has a skill that is its own parent",
+			kit:     `[{"id": 1, "name": "Alpha", "parent_id": 1}]`,
+			overlay: overlay([]string{alpha}, ""),
+			want:    `categories form a loop through "Alpha"`,
+		},
+		{
+			name: "skill file has categories in a loop",
+			kit: `[{"id": 1, "name": "Alpha", "parent_id": 2}, {"id": 2, "name": "Beta", "parent_id": 1},
+				{"id": 3, "name": "Gamma", "parent_id": null}]`,
+			overlay: overlay(valid, ""),
+			want:    `categories form a loop through "Alpha"`,
+		},
+		{
 			name:    "skill file points at a missing parent",
 			kit:     `[{"id": 1, "name": "Alpha", "parent_id": 9}]`,
 			overlay: overlay([]string{alpha}, ""),
@@ -126,6 +214,21 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			want:    `"Gamma" needs hours above zero`,
 		},
 		{
+			name:    "hours that are not a whole number",
+			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 4.5}`}, ""),
+			want:    "reading the curated overlay",
+		},
+		{
+			name:    "more hours than one skill can take",
+			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 5000}`}, ""),
+			want:    `"Gamma" needs hours above zero and up to 1000`,
+		},
+		{
+			name:    "entry without a name",
+			overlay: overlay(append(valid, `{"name": " ", "hours": 1}`), ""),
+			want:    "skill entry 4 has no name",
+		},
+		{
 			name:    "entry for a skill that does not exist",
 			overlay: overlay(append(valid, `{"name": "Omega", "hours": 1}`), ""),
 			want:    `"Omega" is not in the skill file`,
@@ -146,6 +249,17 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			want:    `"alpha" defines a skill that already exists`,
 		},
 		{
+			name: "two curated skills with one ID",
+			overlay: overlay(append(valid,
+				`{"id": 10001, "name": "Delta", "hours": 1}`, `{"id": 10001, "name": "Epsilon", "hours": 1}`), ""),
+			want: `id 10001 is used by "Delta" and "Epsilon"`,
+		},
+		{
+			name:    "curated skill that is its own parent",
+			overlay: overlay(append(valid, `{"id": 10001, "name": "Delta", "parent": "Delta", "hours": 1}`), ""),
+			want:    `categories form a loop through "Delta"`,
+		},
+		{
 			name:    "parent set for a skill of the file",
 			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 1, "parent": "Alpha"}`}, ""),
 			want:    "already decides its parent",
@@ -154,6 +268,11 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			name:    "alias taken by another skill",
 			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 1, "aliases": ["a"]}`}, ""),
 			want:    `alias "a" of "Gamma" already means "Alpha"`,
+		},
+		{
+			name:    "empty alias",
+			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 1, "aliases": [" "]}`}, ""),
+			want:    `"Gamma" has an empty alias`,
 		},
 		{
 			name:    "keyword in upper case",
@@ -169,6 +288,12 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			name:    "requirement without a level",
 			overlay: overlay([]string{alpha, beta, `{"name": "Gamma", "hours": 1, "requires": [{"skill": "Alpha", "level": "none"}]}`}, ""),
 			want:    "from beginner to expert",
+		},
+		{
+			name: "requirement listed twice",
+			overlay: overlay([]string{alpha, beta,
+				`{"name": "Gamma", "hours": 1, "requires": [{"skill": "Alpha", "level": "beginner"}, {"skill": "Alpha", "level": "advanced"}]}`}, ""),
+			want: `"Alpha" is listed twice`,
 		},
 		{
 			name:    "skill requires itself",
@@ -200,6 +325,37 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			want:    `"Alpha" is a prerequisite of "Beta"`,
 		},
 		{
+			name:    "transfer from a prerequisite of a prerequisite",
+			overlay: overlay(append(valid, delta), `"transfers": [{"from": "Alpha", "to": "Delta", "share": 0.5, "note": "x"}]`),
+			want:    `"Alpha" is a prerequisite of "Delta"`,
+		},
+		{
+			name: "transfer listed twice",
+			overlay: overlay(valid, `"transfers": [{"from": "Gamma", "to": "Alpha", "share": 0.5, "note": "x"},
+				{"from": "Gamma", "to": "Alpha", "share": 0.4, "note": "y"}]`),
+			want: `transfer from "Gamma" to "Alpha": listed twice`,
+		},
+		{
+			name:    "family without a name",
+			overlay: overlay(valid, `"families": [{"name": " ", "share": 0.5, "note": "x", "members": ["Alpha", "Gamma"]}]`),
+			want:    "a family has no name",
+		},
+		{
+			name:    "family share out of range",
+			overlay: overlay(valid, `"families": [{"name": "letters", "share": 0, "note": "x", "members": ["Alpha", "Gamma"]}]`),
+			want:    `family "letters": share 0 is outside 0 to 1`,
+		},
+		{
+			name:    "family without a note",
+			overlay: overlay(valid, `"families": [{"name": "letters", "share": 0.5, "note": "", "members": ["Alpha", "Gamma"]}]`),
+			want:    `family "letters": needs a note`,
+		},
+		{
+			name:    "family that lists a member twice",
+			overlay: overlay(valid, `"families": [{"name": "letters", "share": 0.5, "note": "x", "members": ["Alpha", "Alpha", "Gamma"]}]`),
+			want:    `family "letters": "Alpha" is listed twice`,
+		},
+		{
 			name:    "family with one member",
 			overlay: overlay(valid, `"families": [{"name": "solo", "share": 0.5, "note": "x", "members": ["Alpha"]}]`),
 			want:    "needs at least two members",
@@ -213,6 +369,18 @@ func TestParseReportsWhatIsWrong(t *testing.T) {
 			name:    "preset of an unknown kind",
 			overlay: overlay(valid, `"presets": [{"id": "letters", "kind": "hobby", "title": "t", "summary": "s", "requires": [{"skill": "Alpha", "level": "beginner"}]}]`),
 			want:    `kind "hobby"`,
+		},
+		{
+			name: "preset listed twice",
+			overlay: overlay(valid, `"presets": [
+				{"id": "letters", "kind": "role", "title": "t", "summary": "s", "requires": [{"skill": "Alpha", "level": "beginner"}]},
+				{"id": "letters", "kind": "stack", "title": "u", "summary": "v", "requires": [{"skill": "Gamma", "level": "beginner"}]}]`),
+			want: `preset "letters": listed twice`,
+		},
+		{
+			name:    "preset without a summary",
+			overlay: overlay(valid, `"presets": [{"id": "letters", "kind": "role", "title": "t", "summary": " ", "requires": [{"skill": "Alpha", "level": "beginner"}]}]`),
+			want:    "needs a title and a summary",
 		},
 		{
 			name:    "preset that requires nothing",
