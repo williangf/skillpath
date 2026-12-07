@@ -100,6 +100,18 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** every level has a milestone in plain words (intermediate: "you can build and debug a small feature on your own"). I log study time per skill; a step shows hours against its estimate and says when the planned time is in, but only I close it, by marking it done or by raising that level on my profile. Each change goes into the goal's history with what it did to the plan: steps added or removed, hours, and how far the finish date moved.
 - **Why:** closing on hours would reward time spent, not ability. A graded quiz would put an LLM call inside a core capability, and progress would stop whenever that call fails. Trade-off: the service trusts my own judgment of my level.
 - **Agent's role:** I left this design to the agent. It proposed the model and wrote the service and its tests against an in-memory store. It also made the days that pass without study a history entry of their own, so the next thing I do is not blamed for them. Before the commit a second agent, given the files and not the reasoning, found eight defects in behaviour: raising a level on the profile left its steps open, and a session could be dated before the goal existed. The first agent fixed each with a test, then changed the code one line at a time (46 changes) to see that a test notices. I have not walked through this by hand yet.
+- **Commits:** `1fcdc70`
+- **Looking back:** written before I submit
+
+### D6. Store profiles in SQLite, in normalised tables, through a pure-Go driver
+
+- **When:** day 4
+- **Area:** storage, dependencies
+- **Context:** profiles, goals, study sessions and the history have to survive a restart, and whoever judges the entry should start the service with one command. My rule is standard library first, and Go's standard library has `database/sql` but no database.
+- **Options considered:** one JSON file per profile; SQLite with each profile as a single JSON document; SQLite with normalised tables.
+- **Choice:** SQLite in one file, through `modernc.org/sqlite`, behind an interface the service owns (`learning.Store`). STRICT tables with CHECK rules for value ranges, schema files embedded in the binary and applied at start-up, one connection, and every change to a profile done as read, change and write inside one transaction that holds the write lock from its start.
+- **Why:** with JSON files I would have written locking and atomic replacement by hand. A JSON document in a column is the least code, but the database could then check nothing in it and the file would not read well in a SQL tool. The driver is pure Go, so `go run` needs no C compiler. Trade-off: my first third-party module, with a list of indirect ones (among them `github.com/google/uuid`, which my own code still does not import); a profile is rewritten whole on each change; and with one connection requests take turns.
+- **Agent's role:** the agent weighed the three options and picked this one, checked the driver's connection syntax with `go doc` before using it, and wrote the store and its tests. A second agent that had not seen its reasoning reviewed the package before the commit and found eight problems: a change that panicked kept the only connection for good, an update failed at once when another program had just written, and instants stored as text did not sort by time. The first agent fixed them with tests, and checked the tests by breaking the code one line at a time (45 ways).
 - **Commits:** the commit that adds this entry; later ones are added as they land
 - **Looking back:** written before I submit
 

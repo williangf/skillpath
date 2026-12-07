@@ -24,6 +24,7 @@ internal/catalog   the skill graph: the kit's skills.json plus a curated overlay
 internal/planner   pure functions: gap, ordered path with hours, calendar, plan diff
 internal/learning  the use cases: profile, goal, progress, and the history of a plan
 internal/phrase    hours, dates and counts as people read them
+internal/store     profiles in a SQLite file; the schema is in its migrations folder
 docs/challenge     the brief and the stack tiers, copied from the kit
 .worklog           the decision log that is judged with the code
 scripts .githooks  the gate: scripts/check and the hackathon's own rules
@@ -33,7 +34,8 @@ scripts .githooks  the gate: scripts/check and the hackathon's own rules
 ## Rules a tool cannot work out for itself
 
 - **This is Go 1.27.** `uuid` and `encoding/json/v2` are standard library
-  packages here: do not add `github.com/google/uuid` and do not fall back to
+  packages here: do not import `github.com/google/uuid` (it is in `go.mod`
+  only because the SQLite driver uses it) and do not fall back to
   `encoding/json`. When you are not sure an API exists, run `go doc` on it.
   The conventions for this code base are in
   `.claude/skills/go-idioms/SKILL.md`; read them before writing Go.
