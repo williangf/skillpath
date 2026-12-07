@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# One gate for people, coding agents and CI: everything that has to hold
+# before a commit is published. The pre-commit hook runs it with --fast.
+#
+# Usage: scripts/check [--fast]
+#   --fast  skip the slow steps (race detector and vulnerability scan)
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+fast=false
+case "${1:-}" in
+  --fast) fast=true ;;
+  "") ;;
+  *)
+    echo "usage: scripts/check [--fast]" >&2
+    exit 2
+    ;;
+esac
+
+step() { printf '\n==> %s\n' "$1"; }
+
+step "gofmt"
+unformatted=$(gofmt -l .)
+if [[ -n "$unformatted" ]]; then
+  printf 'these files need gofmt -w:\n%s\n' "$unformatted" >&2
+  exit 1
+fi
+
+step "go mod tidy"
+go mod tidy -diff
+
+step "go vet"
+go vet ./...
+
+step "staticcheck"
+go tool staticcheck ./...
+
+# go fix rewrites code to the idioms of the Go version in go.mod. A diff
+# here means some code was written the old way.
+step "go fix (current idioms)"
+if ! go fix -diff ./...; then
+  echo "run 'go fix ./...' and review the result" >&2
+  exit 1
+fi
+
+if $fast; then
+  step "go test"
+  go test ./...
+else
+  step "go test -race"
+  go test -race ./...
+
+  step "govulncheck"
+  go tool govulncheck ./...
+fi
+
+step "repository rules"
+scripts/check-repo
+
+printf '\nall checks passed\n'

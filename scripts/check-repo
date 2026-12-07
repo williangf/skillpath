@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#
+# The hackathon rules a compiler cannot check: no secrets, no personal
+# data, a work log that follows its template, and commit trailers that
+# point at decisions that exist.
+#
+# It reads what git would publish (the index and the history), never
+# ignored or untracked files. Findings are reported as file:line only, so
+# that a secret never ends up in a terminal or a CI log.
+#
+# Usage: scripts/check-repo
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+worklog=.worklog/README.md
+failed=0
+
+# fail MESSAGE [DETAILS]: records a broken rule and keeps going, so that one
+# run reports everything.
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  if [[ -n "${2:-}" ]]; then
+    printf '%s\n' "$2" | sed 's/^/    /' >&2
+  fi
+  failed=1
+}
+
+# published ARGS...: file:line:text of staged or committed lines that match.
+# ARGS go to git grep: -e patterns, then "--" and a pathspec.
+published() {
+  local status=0
+  git grep --cached -nIE "$@" || status=$?
+  if ((status > 1)); then
+    echo "check-repo: git grep failed" >&2
+    exit 2
+  fi
+}
+
+# where: reduces file:line:text to file:line.
+where() { cut -d: -f1,2 | sort -u; }
+
+# --- Secrets -----------------------------------------------------------------
+# Token shapes follow the check script of the organizers' other starter kit
+# (never-say-it-twice-starter), with a boundary before "sk-" so that words
+# such as "task-" do not match.
+secrets='(^|[^A-Za-z0-9_-])sk-(ant-)?[A-Za-z0-9_-]{20,}'
+secrets+='|(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}'
+secrets+='|github_pat_[A-Za-z0-9_]{30,}'
+secrets+='|npm_[A-Za-z0-9]{30,}'
+secrets+='|AKIA[0-9A-Z]{16}'
+secrets+='|xox[abprs]-[A-Za-z0-9-]{10,}'
+secrets+='|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+secrets+='|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@'
+secrets+='|[Bb]earer [A-Za-z0-9._~+/-]{20,}'
+
+hits=$(published -e "$secrets" -- . | where)
+[[ -z "$hits" ]] || fail "something that looks like a secret is staged or committed" "$hits"
+
+secret_files='(^|/)(\.env(\..*)?|.*\.(pem|p12|pfx|key|keystore)|id_(rsa|dsa|ecdsa|ed25519)[^/]*|credentials(\.json)?|\.netrc|\.pypirc)$'
+hits=$(git ls-files --cached | grep -E "$secret_files" | grep -vE '(^|/)\.env\.example$' || true)
+[[ -z "$hits" ]] || fail "files that usually hold secrets must not be committed" "$hits"
+
+# --- Personal data -----------------------------------------------------------
+emails='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+allowed_emails='noreply@|@example\.(com|org|net)|git@github\.com'
+hits=$(published -e "$emails" -- . | grep -vE "$allowed_emails" | where || true)
+[[ -z "$hits" ]] || fail "e-mail addresses do not belong in the repository" "$hits"
+
+hits=$(published -e '/(Users|home)/[A-Za-z0-9._-]+/' -- . | where)
+[[ -z "$hits" ]] || fail "personal paths do not belong in the repository; use relative paths" "$hits"
+
+hits=$(published -e '(^|[^0-9])[0-9]{12}([^0-9]|$)' -- .worklog .claude | where)
+[[ -z "$hits" ]] || fail "a 12-digit number in the logs or agent files looks like an account ID" "$hits"
+
+# --- Work log ----------------------------------------------------------------
+if ! git cat-file -e ":$worklog" 2>/dev/null; then
+  fail "$worklog is missing"
+else
+  log=$(git show ":$worklog")
+
+  lines=$(printf '%s\n' "$log" | wc -l | tr -d ' ')
+  if ((lines >= 200)); then
+    fail "$worklog has $lines lines; the brief asks for fewer than 200"
+  fi
+
+  if printf '%s\n' "$log" | grep -q 'Delete this example before you submit'; then
+    fail "$worklog still holds the template's example"
+  fi
+
+  ids=$(printf '%s\n' "$log" | sed -nE 's/^### D([0-9]+)\. .*/\1/p')
+  decisions=0
+  for id in $ids; do
+    decisions=$((decisions + 1))
+    if ((id != decisions)); then
+      fail "$worklog: found D$id where D$decisions should be (IDs run in order, without gaps)"
+      break
+    fi
+  done
+
+  for field in "When" "Area" "Context" "Options considered" "Choice" "Why" "Agent's role" "Commits" "Looking back"; do
+    count=$(printf '%s\n' "$log" | grep -cF -- "- **$field:**" || true)
+    if ((count != decisions)); then
+      fail "$worklog: $decisions decisions but $count '$field' fields"
+    fi
+  done
+
+  # Every "Decision:" line in the history must be well formed and name a
+  # decision that is in the log.
+  if git rev-parse -q --verify HEAD >/dev/null; then
+    trailer='^Decision: D([1-9][0-9]*)$'
+    while IFS=$'\t' read -r commit line; do
+      if [[ ! "$line" =~ $trailer ]]; then
+        fail "commit $commit: malformed trailer '$line'"
+      elif ((BASH_REMATCH[1] > decisions)); then
+        fail "commit $commit: '$line' is not in $worklog"
+      fi
+    done < <(git log --format='%x01%h%n%B' |
+      awk '/^\001/ { commit = substr($0, 2); next } tolower($0) ~ /^decision:/ { print commit "\t" $0 }')
+  fi
+fi
+
+if ((failed)); then
+  exit 1
+fi
+echo "repository rules hold"

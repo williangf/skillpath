@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Runs the fast gate before every commit. Install it once per clone with
+# `make setup`. The history of this repository is never rewritten, so a bad
+# commit cannot be fixed afterwards: the check has to pass first.
+set -euo pipefail
+
+exec "$(git rev-parse --show-toplevel)/scripts/check" --fast

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# Checks the message of the commit being made:
+#   - the subject follows Conventional Commits and fits in 72 characters;
+#   - "Decision: Dn" trailers are well formed, are the last lines of the
+#     message, and name decisions already written in .worklog/README.md.
+#
+# The work log rules ask for the trailer "on the last line of the commit
+# message", so nothing may follow it.
+set -euo pipefail
+
+worklog=.worklog/README.md
+
+reject() {
+  printf 'commit message rejected: %s\n' "$1" >&2
+  exit 1
+}
+
+# Drop what git itself will drop: comments and the diff of `commit -v`.
+message=$(sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$1")
+subject=$(printf '%s\n' "$message" | sed -n '1p')
+
+# Messages git writes for merges and reverts are left alone.
+generated='^(Merge|Revert) '
+if [[ "$subject" =~ $generated ]]; then
+  exit 0
+fi
+
+types='feat|fix|refactor|perf|docs|test|build|ci|style|chore|revert'
+conventional="^($types)(\\([a-z0-9][a-z0-9-]*\\))?!?: [a-z0-9]"
+if [[ ! "$subject" =~ $conventional ]]; then
+  reject "the subject must look like 'type(scope): summary', summary in lowercase; types: ${types//|/, }"
+fi
+if ((${#subject} > 72)); then
+  reject "the subject has ${#subject} characters; keep it to 72 or fewer"
+fi
+if [[ "$subject" == *. ]]; then
+  reject "the subject must not end with a period"
+fi
+if [[ -n "$(printf '%s\n' "$message" | sed -n '2p')" ]]; then
+  reject "leave the second line empty, between the subject and the body"
+fi
+
+# The last paragraph: the lines after the last empty line.
+last_paragraph=$(printf '%s\n' "$message" |
+  awk 'NF == 0 { block = ""; next } { block = block $0 "\n" } END { printf "%s", block }')
+
+total=$(printf '%s\n' "$message" | grep -ciE '^decision:' || true)
+if ((total == 0)); then
+  exit 0
+fi
+in_last=$(printf '%s\n' "$last_paragraph" | grep -ciE '^decision:' || true)
+if ((total != in_last)); then
+  reject "'Decision:' trailers belong together at the very end of the message"
+fi
+
+trailer='^Decision: D([1-9][0-9]*)$'
+while IFS= read -r line; do
+  if [[ ! "$line" =~ $trailer ]]; then
+    reject "the message must end with its 'Decision: Dn' trailers, one per line, and nothing after them; found '$line'"
+  fi
+  id=${BASH_REMATCH[1]}
+  if ! git show ":$worklog" 2>/dev/null | grep -q "^### D$id\. "; then
+    reject "'Decision: D$id' is not in $worklog; log the decision in this commit or an earlier one"
+  fi
+done <<<"$last_paragraph"

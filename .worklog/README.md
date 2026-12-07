@@ -52,6 +52,18 @@ The first command should list the commits for that decision. The second should s
 - **Choice:** Go 1.27, standard library first.
 - **Why:** entries are scored on idiomatic code, and Go's idioms are few, explicit and checked by its own tools (`gofmt`, `go vet`, `go fix`). One binary runs with `go run`, with no build system to learn first. Trade-off: no framework hands me a structure, so the layout is mine to get right.
 - **Agent's role:** I asked the agent to summarise the brief and propose a plan. It compared the three stacks against my background and the scoring, and recommended Go. Before any code I asked it to double-check its own analysis: it re-read the kit, the kit's git history and the organizers' answers in Slack, and tried the toolchain and libraries locally. Then I confirmed Go.
+- **Commits:** `94f2799`
+- **Looking back:** written before I submit
+
+### D2. Enforce the rules with scripts, keep the instructions short
+
+- **When:** day 4
+- **Area:** tooling, agent setup
+- **Context:** the history can never be rewritten, so a leaked key, a missing `Decision:` trailer or unformatted code cannot be fixed after the commit. An agent that is told a rule in prose follows it most of the time, and here that is not enough.
+- **Options considered:** rules as prose in `AGENTS.md` only; a linter suite run by hand; one check script called by git hooks, the agent's hooks and CI.
+- **Choice:** `scripts/check` is the single gate: gofmt, `go vet`, staticcheck, `go fix -diff`, tests with the race detector, govulncheck, and the hackathon's own rules in `scripts/check-repo`. Git hooks, CI and the agent's hooks call it; `AGENTS.md` keeps only what a script cannot check.
+- **Why:** a rule that must always hold belongs in something that fails loudly, and one script means people, agents and CI cannot disagree about what passing is. Trade-off: each commit takes a few seconds longer, and the Bash scripts need care of their own (shellcheck).
+- **Agent's role:** the agent proposed the layers and wrote the scripts. Before relying on the hooks it fed them input that must be rejected: a fake key, an e-mail, a home path, a trailer for a decision that does not exist. I had asked for quality over speed, so the gates came before the features.
 - **Commits:** filled in as I go
 - **Looking back:** written before I submit
 
