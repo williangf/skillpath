@@ -671,8 +671,9 @@ func TestAnUpdateKeepsOtherWritersOut(t *testing.T) {
 	same(t, read(t, s, alex), want)
 }
 
-// Another program that is writing to the file makes an update wait. The
-// update is not turned away, and it starts from what that program wrote.
+// Another program that is writing to the file makes an update wait, for as
+// long as its context allows. Once that program is done the update goes
+// through, and it starts from what the program wrote.
 func TestAnUpdateWaitsForAnotherProgram(t *testing.T) {
 	t.Parallel()
 	s, path := openFile(t)
@@ -689,24 +690,24 @@ func TestAnUpdateWaitsForAnotherProgram(t *testing.T) {
 		t.Fatalf("the other program, writing: %v", err)
 	}
 
-	done := make(chan error, 1)
-	go func() {
-		done <- s.Update(t.Context(), alex, func(p *learning.Profile) error {
-			p.Name = "Alex R."
-			return nil
-		})
-	}()
-	// Long enough for the update to find the file locked. On a machine too
-	// slow for that, this test misses a store that does not wait; it does
-	// not fail one that does.
-	time.Sleep(100 * time.Millisecond)
+	rename := func(p *learning.Profile) error {
+		p.Name = "Alex R."
+		return nil
+	}
+	// A store that does not wait is turned away at once, with an error of
+	// SQLite's own. One that waits is still waiting when its time is up.
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := s.Update(ctx, alex, rename); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Update() while another program is writing: error = %v, want it to wait until its context ends", err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("the other program, committing: %v", err)
 	}
-	if err := <-done; err != nil {
-		t.Fatalf("Update() while another program was writing: error = %v", err)
+	if err := s.Update(t.Context(), alex, rename); err != nil {
+		t.Fatalf("Update() once the other program is done: error = %v", err)
 	}
-
 	want := full()
 	want.Name, want.Headline = "Alex R.", "Written by another program"
 	same(t, read(t, s, alex), want)
