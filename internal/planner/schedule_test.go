@@ -145,6 +145,7 @@ func TestScheduleNeedsAPaceItCanUse(t *testing.T) {
 		{"too little a day", planner.Pace{PerDay: 5 * time.Minute, Days: planner.Workdays}},
 		{"more than half the day", planner.Pace{PerDay: 13 * hour, Days: planner.Workdays}},
 		{"a day that does not exist", planner.Pace{PerDay: hour, Days: 1 << 7}},
+		{"a day that does not exist beside one that does", planner.Pace{PerDay: hour, Days: planner.WeekdaysOf(time.Sunday) | 1<<7}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

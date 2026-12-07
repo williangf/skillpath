@@ -68,7 +68,8 @@ var ErrPace = errors.New("planner: a pace needs at least one day a week and betw
 
 // Validate reports whether a plan can be made with the pace.
 func (p Pace) Validate() error {
-	if p.Days.Count() == 0 || p.PerDay < MinPerDay || p.PerDay > MaxPerDay {
+	// A set with a bit above Saturday's names a day no week has.
+	if p.Days == 0 || p.Days > EveryDay || p.PerDay < MinPerDay || p.PerDay > MaxPerDay {
 		return ErrPace
 	}
 	return nil
