@@ -42,8 +42,8 @@ func Example() {
 	for i, s := range path.Steps {
 		left[i] = s.Effort
 	}
-	start := planner.Date(2026, time.December, 7)
-	timeline, err := planner.Schedule(left, planner.DefaultPace, start)
+	study := planner.Calendar{Pace: planner.DefaultPace, Start: planner.Date(2026, time.December, 7)}
+	timeline, err := study.Schedule(left)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -59,7 +59,7 @@ func Example() {
 	fmt.Printf("%gh in all, %gh saved by what is already known\n", path.Effort().Hours(), path.Saved().Hours())
 
 	deadline := planner.Date(2027, time.February, 26)
-	if budget := planner.Fit(timeline, planner.DefaultPace, start, deadline); !budget.OnTrack() {
+	if budget := study.Fit(timeline, deadline); !budget.OnTrack() {
 		fmt.Printf("%gh do not fit by %v; %v a day would\n", budget.Short.Hours(), deadline, budget.Required)
 	}
 

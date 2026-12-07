@@ -17,22 +17,44 @@ type Timeline struct {
 	Finish Day           // the day the last step ends; no date when nothing is left
 }
 
+// Calendar is the study time a person has ahead of them: a pace, counted
+// from a day on.
+type Calendar struct {
+	Pace  Pace
+	Start Day // the first day a plan may use, usually today
+
+	// Used is the study time already spent on Start. A plan cannot count
+	// on it a second time: someone who has done today's share starts the
+	// rest tomorrow.
+	Used time.Duration
+}
+
+// used returns the study time already spent on the start day, as far as it
+// counts against that day's share. The start day has to be a study day.
+func (c Calendar) used() time.Duration {
+	return min(max(c.Used, 0), c.Pace.PerDay)
+}
+
 // Schedule lays steps out on the calendar. It takes the study time still
-// left for each step, in path order, and fills the study days from start
-// on, one step after the other. A step that ends in the middle of a day
-// leaves the rest of that day to the next step.
+// left for each step, in path order, and fills the study days from the
+// start on, one step after the other. A step that ends in the middle of a
+// day leaves the rest of that day to the next step.
 //
-// Nothing in the result depends on the past: calling Schedule again on a
-// later day, with the same time left, moves every date. That is how a
-// skipped day shows up in a plan.
-func Schedule(left []time.Duration, pace Pace, start Day) (Timeline, error) {
+// The only thing the result knows about the past is Used. Calling Schedule
+// again on a later day, with the same time left, moves every date: that is
+// how a skipped day shows up in a plan.
+func (c Calendar) Schedule(left []time.Duration) (Timeline, error) {
+	pace := c.Pace
 	if err := pace.Validate(); err != nil {
 		return Timeline{}, err
 	}
 
 	t := Timeline{Slots: make([]Slot, len(left))}
-	day := pace.next(start)
+	day := pace.next(c.Start)
 	room := pace.PerDay // study time still free on day
+	if day == c.Start {
+		room -= c.used()
+	}
 
 	for i, need := range left {
 		need = max(need, 0)
@@ -78,31 +100,57 @@ func (b Budget) Late(s Slot) bool {
 	return s.Left > 0 && s.End > b.Deadline
 }
 
-// Fit measures a timeline against a deadline: how much study time the pace
-// gives between start and the deadline, both included, and whether what is
+// Fit measures a timeline against a deadline: how much study time the
+// calendar gives up to the deadline, that day included, and whether what is
 // left of the path fits into it.
-func Fit(t Timeline, pace Pace, start, deadline Day) Budget {
+func (c Calendar) Fit(t Timeline, deadline Day) Budget {
 	b := Budget{Deadline: deadline, Needed: t.Left}
 
-	days := studyDays(pace.Days, start, deadline)
-	b.Available = pace.PerDay * time.Duration(days)
+	days := studyDays(c.Pace.Days, c.Start, deadline)
+	counted := days > 0 && c.Pace.Days.Has(c.Start.Weekday()) // the start day is one of them
+	b.Available = c.Pace.PerDay * time.Duration(days)
+	if counted {
+		b.Available -= c.used()
+	}
 
 	if b.Needed <= b.Available {
 		if !t.Finish.IsZero() {
 			b.SpareDays = deadline.Sub(t.Finish)
 		} else {
-			b.SpareDays = max(deadline.Sub(start), 0)
+			b.SpareDays = max(deadline.Sub(c.Start), 0)
 		}
 		return b
 	}
 
 	b.Short = b.Needed - b.Available
 	if days > 0 {
-		perDay := b.Needed / time.Duration(days)
-		const step = 15 * time.Minute
-		b.Required = (perDay + step - 1) / step * step // rounded up
+		var done time.Duration
+		if counted {
+			done = max(c.Used, 0)
+		}
+		const quarter = 15 * time.Minute
+		b.Required = ceilDiv(required(b.Needed, done, days), quarter) * quarter
 	}
 	return b
+}
+
+// required returns the least study time a day that fits need into days
+// study days, when done has already been studied on the first of them.
+func required(need, done time.Duration, days int) time.Duration {
+	// With a share no larger than what is done, the first day has nothing
+	// more to give and the days after it carry everything.
+	if days > 1 {
+		if share := ceilDiv(need, time.Duration(days-1)); share <= done {
+			return share
+		}
+	}
+	// With a larger share the first day gives what is left of it.
+	return ceilDiv(need+done, time.Duration(days))
+}
+
+// ceilDiv divides two positive durations and rounds the result up.
+func ceilDiv(a, b time.Duration) time.Duration {
+	return (a + b - 1) / b
 }
 
 // studyDays counts the days of the set between two dates, both included.

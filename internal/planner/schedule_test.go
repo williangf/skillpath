@@ -109,7 +109,7 @@ func TestSchedule(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := planner.Schedule(tt.left, tt.pace, tt.start)
+			got, err := planner.Calendar{Pace: tt.pace, Start: tt.start}.Schedule(tt.left)
 			if err != nil {
 				t.Fatalf("Schedule() error: %v", err)
 			}
@@ -149,7 +149,8 @@ func TestScheduleNeedsAPaceItCanUse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := planner.Schedule([]time.Duration{hour}, tt.pace, monday); !errors.Is(err, planner.ErrPace) {
+			study := planner.Calendar{Pace: tt.pace, Start: monday}
+			if _, err := study.Schedule([]time.Duration{hour}); !errors.Is(err, planner.ErrPace) {
 				t.Errorf("Schedule() error = %v, want ErrPace", err)
 			}
 		})
@@ -165,16 +166,156 @@ func TestScheduleASkippedDayMovesTheFinish(t *testing.T) {
 	t.Parallel()
 	left := []time.Duration{6 * hour}
 
-	onTime, err := planner.Schedule(left, planner.DefaultPace, monday)
+	onTime, err := planner.Calendar{Pace: planner.DefaultPace, Start: monday}.Schedule(left)
 	if err != nil {
 		t.Fatal(err)
 	}
-	late, err := planner.Schedule(left, planner.DefaultPace, monday.AddDays(1))
+	late, err := planner.Calendar{Pace: planner.DefaultPace, Start: monday.AddDays(1)}.Schedule(left)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if onTime.Finish != day(t, "2026-12-10") || late.Finish != day(t, "2026-12-11") {
 		t.Errorf("finish %v, then %v a day later; want Thursday and Friday", onTime.Finish, late.Finish)
+	}
+}
+
+// Time already studied on the start day is gone. Without this, logging
+// today's session would make the plan end a day sooner, and the next
+// morning would take that day back.
+func TestScheduleCountsWhatWasStudiedToday(t *testing.T) {
+	t.Parallel()
+	left := []time.Duration{6 * hour} // four days at ninety minutes
+
+	tests := []struct {
+		name          string
+		start         planner.Day
+		used          time.Duration
+		first, finish string
+	}{
+		{name: "nothing yet", start: monday, first: "2026-12-07", finish: "2026-12-10"},
+		{name: "part of the share", start: monday, used: 30 * time.Minute, first: "2026-12-07", finish: "2026-12-11"},
+		{name: "the whole share", start: monday, used: 90 * time.Minute, first: "2026-12-08", finish: "2026-12-11"},
+		{name: "more than the share", start: monday, used: 5 * hour, first: "2026-12-08", finish: "2026-12-11"},
+		{name: "on a day off", start: monday.AddDays(-2), used: 2 * hour, first: "2026-12-07", finish: "2026-12-10"},
+		{name: "a negative amount", start: monday, used: -hour, first: "2026-12-07", finish: "2026-12-10"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			study := planner.Calendar{Pace: planner.DefaultPace, Start: tt.start, Used: tt.used}
+			got, err := study.Schedule(left)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Slots[0].Start != day(t, tt.first) || got.Finish != day(t, tt.finish) {
+				t.Errorf("the step runs from %v to %v, want %s to %s", got.Slots[0].Start, got.Finish, tt.first, tt.finish)
+			}
+		})
+	}
+}
+
+func TestFitCountsWhatWasStudiedToday(t *testing.T) {
+	t.Parallel()
+	study := planner.Calendar{Pace: planner.DefaultPace, Start: monday, Used: 90 * time.Minute}
+	friday := monday.AddDays(4)
+
+	fits, err := study.Schedule([]time.Duration{6 * hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := study.Fit(fits, friday); !got.OnTrack() || got.Available != 6*hour || got.SpareDays != 0 {
+		t.Errorf("Fit() = %+v, want 6h available, all of them needed", got)
+	}
+
+	tight, err := study.Schedule([]time.Duration{7 * hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seven hours left and ninety minutes done: 8h30 over five days.
+	if got := study.Fit(tight, friday); got.Short != hour || got.Required != 105*time.Minute {
+		t.Errorf("Fit() = %+v, want 1h short and 1h45m a day", got)
+	}
+
+	// A day off has no share to use up.
+	weekend := planner.Calendar{Pace: planner.DefaultPace, Start: monday.AddDays(-2), Used: 3 * hour}
+	if got := weekend.Fit(fits, friday); got.Available != 7*hour+30*time.Minute {
+		t.Errorf("Fit() from a Saturday has %v available, want 7h30m", got.Available)
+	}
+	// Nor does what was studied on it count towards a study day's share:
+	// eight hours over the five days of the week is 1h36m a day.
+	long, err := weekend.Schedule([]time.Duration{8 * hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := weekend.Fit(long, friday); got.Short != 30*time.Minute || got.Required != 105*time.Minute {
+		t.Errorf("Fit() from a Saturday = %+v, want 30m short and 1h45m a day", got)
+	}
+}
+
+func TestFitAsksForAPaceThatReallyFits(t *testing.T) {
+	t.Parallel()
+	friday := monday.AddDays(4)
+
+	tests := []struct {
+		name string
+		used time.Duration
+		left time.Duration
+		want time.Duration
+	}{
+		// Twelve hours over the four days that are left: a share of three
+		// hours is below what was done today, so today adds nothing.
+		{name: "far more than the share was studied today", used: 4 * hour, left: 12 * hour, want: 3 * hour},
+		// 13h over four days is 3h15m, still below the four hours done.
+		{name: "rounded up to a quarter of an hour", used: 4 * hour, left: 13 * hour, want: 3*hour + 15*time.Minute},
+		// 20h over four days would be 5h, above the 4h done: today gives
+		// what is left of its share, and (20h+4h)/5 comes to 4h48m.
+		{name: "a share above what was done uses the rest of today", used: 4 * hour, left: 20 * hour, want: 5 * hour},
+		{name: "nothing studied yet", left: 12 * hour, want: 2*hour + 30*time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			study := planner.Calendar{Pace: planner.DefaultPace, Start: monday, Used: tt.used}
+			timeline, err := study.Schedule([]time.Duration{tt.left})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := study.Fit(timeline, friday)
+			if got.Required != tt.want {
+				t.Fatalf("Fit() asks for %v a day, want %v", got.Required, tt.want)
+			}
+
+			// The proof: at that pace the path ends by the deadline, and a
+			// quarter of an hour less would not do.
+			for _, try := range []struct {
+				perDay time.Duration
+				fits   bool
+			}{{tt.want, true}, {tt.want - 15*time.Minute, false}} {
+				at := planner.Calendar{Pace: planner.Pace{PerDay: try.perDay, Days: planner.Workdays}, Start: monday, Used: tt.used}
+				timeline, err := at.Schedule([]time.Duration{tt.left})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fits := timeline.Finish <= friday; fits != try.fits {
+					t.Errorf("at %v a day the path ends on %v: fits = %t, want %t", try.perDay, timeline.Finish, fits, try.fits)
+				}
+			}
+		})
+	}
+}
+
+func TestFitAfterTheDeadlineHasPassed(t *testing.T) {
+	t.Parallel()
+	// Time studied today must not be taken off a budget that is empty.
+	study := planner.Calendar{Pace: planner.DefaultPace, Start: monday, Used: hour}
+	timeline, err := study.Schedule([]time.Duration{3 * hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := study.Fit(timeline, monday.AddDays(-1))
+	want := planner.Budget{Deadline: monday.AddDays(-1), Needed: 3 * hour, Short: 3 * hour}
+	if got != want {
+		t.Errorf("Fit() = %+v\nwant    %+v", got, want)
 	}
 }
 
@@ -237,12 +378,12 @@ func TestFit(t *testing.T) {
 			if tt.left > 0 {
 				left = []time.Duration{tt.left}
 			}
-			timeline, err := planner.Schedule(left, pace, monday)
+			timeline, err := planner.Calendar{Pace: pace, Start: monday}.Schedule(left)
 			if err != nil {
 				t.Fatal(err)
 			}
 			tt.want.Deadline = day(t, tt.deadline)
-			got := planner.Fit(timeline, pace, monday, tt.want.Deadline)
+			got := planner.Calendar{Pace: pace, Start: monday}.Fit(timeline, tt.want.Deadline)
 			if got != tt.want {
 				t.Errorf("Fit() = %+v\nwant    %+v", got, tt.want)
 			}
@@ -304,7 +445,7 @@ func TestSnap(t *testing.T) {
 	for _, s := range path.Steps {
 		left = append(left, s.Effort)
 	}
-	timeline, err := planner.Schedule(left, planner.DefaultPace, monday)
+	timeline, err := planner.Calendar{Pace: planner.DefaultPace, Start: monday}.Schedule(left)
 	if err != nil {
 		t.Fatal(err)
 	}
