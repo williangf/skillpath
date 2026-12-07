@@ -27,9 +27,11 @@ pattern carried in from elsewhere.
 
 - Make the zero value useful, or make it invalid in an obvious way and
   validate at the boundary. Small immutable values are passed by value.
-- A closed set of values is a named integer type with constants, a
-  `String` method and `MarshalText`/`UnmarshalText`, so that JSON, flags and
-  templates all read the same names. See `catalog.Level`.
+- A closed set of values is a named type with constants. When the values
+  are ordered it is an integer type with `String`, `MarshalText` and
+  `UnmarshalText`, so that JSON, the database and templates all read the same
+  names (see `catalog.Level`). When they are only labels, a string type is
+  enough (see `catalog.PresetKind`).
 - Return errors; panic only on a programming error at start-up, such as
   embedded data that fails validation.
 - Wrap with `fmt.Errorf("package: doing what: %w", err)`. Callers test with

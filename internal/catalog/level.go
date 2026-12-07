@@ -79,3 +79,20 @@ func (l *Level) UnmarshalText(text []byte) error {
 	*l = parsed
 	return nil
 }
+
+var milestones = [...]string{
+	None:         "You have not started yet.",
+	Beginner:     "You can follow a guide, read simple code and explain the core ideas in your own words.",
+	Intermediate: "You can build and debug a small feature on your own, and you know where to look when you are stuck.",
+	Advanced:     "You can design with it, review other people's work and explain the trade-offs you made.",
+	Expert:       "You can set the direction for a team and solve problems nobody has written up yet.",
+}
+
+// Milestone describes what someone at this level can do, in words a
+// learner can check themselves against before calling a step done.
+func (l Level) Milestone() string {
+	if !l.Valid() {
+		return ""
+	}
+	return milestones[l]
+}
