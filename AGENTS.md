@@ -23,6 +23,7 @@ form for you; fix what it reports instead of skipping it.
 internal/catalog   the skill graph: the kit's skills.json plus a curated overlay
 internal/planner   pure functions: gap, ordered path with hours, calendar, plan diff
 internal/learning  the use cases: profile, goal, progress, and the history of a plan
+internal/advisor   the two questions for a model, and the rules that answer when it fails
 internal/phrase    hours, dates and counts as people read them
 internal/store     profiles in a SQLite file; the schema is in its migrations folder
 docs/challenge     the brief and the stack tiers, copied from the kit
