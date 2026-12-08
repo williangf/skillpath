@@ -43,24 +43,57 @@ func TestDate(t *testing.T) {
 	}
 }
 
+func TestSpan(t *testing.T) {
+	t.Parallel()
+
+	day := planner.Date
+	tests := []struct {
+		name     string
+		from, to planner.Day
+		want     string
+	}{
+		{"one day", day(2026, time.December, 8), day(2026, time.December, 8), "8 Dec 2026"},
+		{"days of one month", day(2026, time.December, 8), day(2026, time.December, 19), "8 to 19 Dec 2026"},
+		{"two months of one year", day(2026, time.November, 30), day(2026, time.December, 19), "30 Nov to 19 Dec 2026"},
+		{"two years", day(2026, time.December, 28), day(2027, time.January, 9), "28 Dec 2026 to 9 Jan 2027"},
+		{"the same month of two years", day(2026, time.December, 28), day(2027, time.December, 9), "28 Dec 2026 to 9 Dec 2027"},
+		{"no start", 0, day(2026, time.December, 8), ""},
+		{"no end", day(2026, time.December, 8), 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := phrase.Span(tt.from, tt.to); got != tt.want {
+				t.Errorf("Span(%s, %s) = %q, want %q", tt.from, tt.to, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestDays(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
+		name string
 		days planner.Weekdays
 		want string
 	}{
-		{planner.Workdays, "weekdays"},
-		{planner.EveryDay, "every day"},
-		{planner.WeekdaysOf(time.Saturday), "Sat"},
-		{planner.WeekdaysOf(time.Monday, time.Friday), "Mon and Fri"},
-		{planner.WeekdaysOf(time.Sunday, time.Monday, time.Wednesday), "Mon, Wed and Sun"},
-		{0, ""},
+		{"the working week", planner.Workdays, "weekdays"},
+		{"all seven", planner.EveryDay, "every day"},
+		{"one day", planner.WeekdaysOf(time.Saturday), "Sat"},
+		{"two days", planner.WeekdaysOf(time.Monday, time.Friday), "Mon and Fri"},
+		{"Sunday comes last", planner.WeekdaysOf(time.Sunday, time.Monday, time.Wednesday), "Mon, Wed and Sun"},
+		{"no day", 0, ""},
 	}
 	for _, tt := range tests {
-		if got := phrase.Days(tt.days); got != tt.want {
-			t.Errorf("Days(%07b) = %q, want %q", tt.days, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := phrase.Days(tt.days); got != tt.want {
+				t.Errorf("Days(%07b) = %q, want %q", tt.days, got, tt.want)
+			}
+		})
 	}
 }
 

@@ -32,6 +32,26 @@ func Date(d planner.Day) string {
 	return d.Time().Format("2 Jan 2006")
 }
 
+// Span writes the days something runs from and to, with the month and the
+// year named once when both ends share them: 8 Dec 2026, 8 to 19 Dec 2026,
+// 30 Nov to 19 Dec 2026, 28 Dec 2026 to 9 Jan 2027. A span that lacks one of
+// its ends is empty.
+func Span(from, to planner.Day) string {
+	if from.IsZero() || to.IsZero() {
+		return ""
+	}
+	a, b := from.Time(), to.Time()
+	switch {
+	case from == to:
+		return Date(to)
+	case a.Year() == b.Year() && a.Month() == b.Month():
+		return fmt.Sprintf("%d to %s", a.Day(), Date(to))
+	case a.Year() == b.Year():
+		return a.Format("2 Jan") + " to " + Date(to)
+	}
+	return Date(from) + " to " + Date(to)
+}
+
 // Days names a set of weekdays: weekdays, every day, or Mon, Wed and Fri.
 func Days(w planner.Weekdays) string {
 	switch w {
