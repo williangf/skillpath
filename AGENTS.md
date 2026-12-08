@@ -10,6 +10,8 @@ change what the service does.
 
 ```
 make setup   # once per clone: point git at .githooks
+make run     # serve on http://127.0.0.1:4700
+make demo    # the same, with the controls for showing it off
 make test    # unit tests with the race detector
 make check   # the whole gate, exactly what CI runs
 ```
@@ -20,6 +22,7 @@ form for you; fix what it reports instead of skipping it.
 ## Layout
 
 ```
+cmd/skillpath      flags, environment, wiring, and a stop that lets requests finish
 internal/catalog   the skill graph: the kit's skills.json plus a curated overlay
 internal/planner   pure functions: gap, ordered path with hours, calendar, plan diff
 internal/learning  the use cases: profile, goal, progress, and the history of a plan

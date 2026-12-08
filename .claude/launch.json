@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "skillpath-demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "go build -o bin/skillpath ./cmd/skillpath && exec bin/skillpath -demo -addr 127.0.0.1:4700"],
+      "port": 4700
+    }
+  ]
+}
