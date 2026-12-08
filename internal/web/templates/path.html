@@ -1,0 +1,233 @@
+{{define "main"}}
+{{if not .Plan}}
+<div class="page-head">
+  <h1>No path yet</h1>
+  <p>A path leads somewhere. Pick a goal and the steps to it show up here, in order, with hours and dates.</p>
+</div>
+<div class="empty stack-small">
+  <p>This profile has no goal.</p>
+  <div><a class="btn" href="{{.Base}}/goal">Pick a goal{{template "icon" "arrow"}}</a></div>
+</div>
+{{else}}
+{{with .Plan}}
+<div class="page-head">
+  <h1>{{.Goal}}</h1>
+  <p>The steps in the order to take them. Each one starts from the level you have when its turn comes. <a href="{{$.Base}}/goal">See the gap or change the goal</a></p>
+</div>
+
+<div class="stack">
+  <section class="card summary">
+    <div class="ring" role="img" aria-label="{{.Ring.Percent}} percent of the way">
+      <svg viewBox="0 0 132 132" aria-hidden="true" focusable="false">
+        <circle class="track" cx="66" cy="66" r="56"/>
+        <circle class="value" cx="66" cy="66" r="56" stroke-dasharray="{{.Ring.Dash}}"/>
+      </svg>
+      <div class="ring-label"><b>{{.Ring.Percent}}%</b><span>of the way</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat accent"><b>{{hours .Left}}</b><span>left to study</span></div>
+      <div class="stat"><b class="text">{{if .Finish.IsZero}}Done{{else}}{{date .Finish}}{{end}}</b><span>{{if .Finish.IsZero}}nothing left to study{{else}}finish, at {{.Pace.Summary}}{{end}}</span></div>
+      <div class="stat met"><b>{{hours .Saved}}</b><span>shorter for what you already know</span></div>
+      <div class="stat"><b>{{len .Steps}}</b><span>{{if eq (len .Steps) 1}}step{{else}}steps{{end}} to go</span></div>
+    </div>
+  </section>
+
+  {{with .Budget}}
+  {{if .OnTrack}}
+  <div class="notice info">
+    {{template "icon" "calendar"}}
+    <div><strong>On track for {{date .Deadline}}.</strong> {{if .SpareDays}}The plan ends {{count .SpareDays "day"}} before it.{{else}}The plan ends on the day itself.{{end}}</div>
+  </div>
+  {{else}}
+  <div class="notice" role="status">
+    {{template "icon" "alert"}}
+    <div><strong>{{hours .Short}} of study does not fit before {{date .Deadline}}.</strong> {{if .Required}}{{hours .Required}} on each study day would make it fit.{{else}}No pace gets there: move the deadline, or leave something out of the goal.{{end}}</div>
+  </div>
+  {{end}}
+  {{end}}
+
+  {{with .Drift}}
+  <div class="notice" role="status">
+    {{template "icon" "clock"}}
+    <div>
+      <strong>{{.Title}}.</strong>
+      {{with .Details}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    </div>
+  </div>
+  {{end}}
+
+  {{if .Reached}}
+  <section class="card reached">
+    {{template "icon" "check-circle"}}
+    <h2>You have reached this goal</h2>
+    <p class="muted">Every skill it asks for is at the level it asks for.</p>
+    <a class="btn" href="{{$.Base}}/goal?change">Choose the next goal</a>
+  </section>
+  {{end}}
+
+  <div class="split">
+    <ol class="steps" aria-label="The steps of the path">
+      {{range .Steps}}
+      <li class="card step{{if .Next}} next{{end}}" id="{{.Anchor}}" data-item="step"{{if .Next}} data-next{{end}}>
+        <div class="step-head">
+          <h3>{{.Name}}</h3>
+          <span class="fromto">{{template "levels" .Bar}}<span>{{.From}}</span>{{template "icon" "arrow"}}<b>{{.To}}</b></span>
+          {{if .Next}}<span class="chip accent">Next up</span>{{end}}
+          {{if .Pinned}}<span class="chip">{{template "icon" "pin"}}Moved to the front</span>{{end}}
+          {{if .Covered}}<span class="chip met">Planned time is in</span>{{end}}
+          {{if .Late}}<span class="chip bad">Ends after the deadline</span>{{end}}
+        </div>
+
+        <div class="step-meta">
+          <span>{{template "icon" "clock"}}{{if .Spent}}{{hours .Left}} left of {{hours .Effort}}{{else}}{{hours .Effort}}{{end}}{{if lt .Effort .Base}} <span class="faint">instead of {{hours .Base}}</span>{{end}}</span>
+          {{with .Days}}<span>{{template "icon" "calendar"}}{{.}}</span>{{end}}
+          {{with .Origin}}<span>{{.}}</span>{{end}}
+        </div>
+
+        {{if .Spent}}
+        <div class="step-progress">
+          <progress{{if .Covered}} class="full" data-full{{end}} max="{{minutes .Effort}}" value="{{minutes .Spent}}">{{hours .Spent}} of {{hours .Effort}}</progress>
+          <div class="row"><span>{{hours .Spent}} logged</span><span>{{hours .Effort}} planned</span></div>
+        </div>
+        {{end}}
+
+        {{with .Credits}}
+        <ul class="credits">
+          {{range .}}<li><b>{{.Name}}</b> at {{.Level}}{{if .Planned}}, from earlier on this path,{{end}} makes this shorter. {{.Note}}</li>{{end}}
+        </ul>
+        {{end}}
+
+        {{with .Unmet}}
+        <div class="notice">
+          {{template "icon" "alert"}}
+          <div>This builds on {{.}}, which you left out of the goal.</div>
+        </div>
+        {{end}}
+        {{with .After}}<p class="small muted">Comes after {{.}}.</p>{{end}}
+
+        <p class="small"><span class="muted">You are there when this is true of you:</span> {{.Milestone}}</p>
+
+        {{with .Brief}}
+        <div class="brief">
+          {{with .Focus}}<div><h4>Where to put the effort</h4><p>{{.}}</p></div>{{end}}
+          {{with .Practice}}<div><h4>Things to build or do</h4><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+          {{with .DoneWhen}}<div><h4>Ways to check yourself</h4><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+          {{with .By}}{{template "byline" .}}{{end}}
+        </div>
+        {{end}}
+
+        <div class="step-actions">
+          {{if .Open}}
+          <details class="action" name="{{.Anchor}}" data-panel="log">
+            <summary class="btn ghost">{{template "icon" "clock"}}Log study time</summary>
+            <form class="panel" method="post" action="{{$.Base}}/sessions">
+              <input type="hidden" name="skill" value="{{.Skill}}">
+              <div class="fields">
+                <label>Hours
+                  <input type="number" name="hours" min="0" max="16" step="1" inputmode="numeric" placeholder="0">
+                </label>
+                <label>Minutes
+                  <input type="number" name="minutes" min="0" max="59" step="5" inputmode="numeric" placeholder="0">
+                </label>
+                <label>Day
+                  <input type="date" name="day" value="{{$.Plan.Today}}" min="{{$.Plan.Since}}" max="{{$.Plan.Today}}">
+                </label>
+                <label class="wide"><span>Note <span class="faint">(optional)</span></span>
+                  <input type="text" name="note" maxlength="280" autocomplete="off" placeholder="What you worked on">
+                </label>
+              </div>
+              <div><button class="btn" type="submit">Log it</button></div>
+            </form>
+          </details>
+          <details class="action" name="{{.Anchor}}" data-panel="done">
+            <summary class="btn ghost">{{template "icon" "check"}}Mark as done</summary>
+            <form class="panel" method="post" action="{{$.Base}}/steps/{{.Skill}}/{{.Level}}/done">
+              <p>A step is done when you say so. Say so when this is true of you:</p>
+              <blockquote>{{.Milestone}}</blockquote>
+              <p class="muted small">Your profile moves up to {{.Level}} in {{.Name}}, and the rest of the plan is worked out again from there.</p>
+              <div><button class="btn" type="submit">Yes, I am there</button></div>
+            </form>
+          </details>
+          {{end}}
+          <form method="post" action="{{$.Base}}/steps/{{.Skill}}/{{.Level}}/brief" data-busy="Writing">
+            {{if .Brief}}
+            <input type="hidden" name="fresh" value="1">
+            <button class="btn quiet" type="submit">{{template "icon" "refresh"}}Ask again</button>
+            {{else}}
+            <button class="btn ghost" type="submit">{{template "icon" "spark"}}Explain this step</button>
+            {{end}}
+          </form>
+        </div>
+      </li>
+      {{end}}
+    </ol>
+
+    <aside class="stack-small" aria-label="Pace and history">
+      <section class="card stack-small">
+        <div class="card-head">
+          <h2>Pace</h2>
+          <p class="muted">{{.Pace.Summary}}: {{hours .Pace.PerWeek}} a week.</p>
+        </div>
+        <form method="post" action="{{$.Base}}/pace" class="stack-small">
+          <fieldset>
+            <legend>On a study day</legend>
+            <div class="fields">
+              <label>Hours
+                <input type="number" name="hours" value="{{.Pace.Hours}}" min="0" max="12" step="1" inputmode="numeric">
+              </label>
+              <label>Minutes
+                <input type="number" name="minutes" value="{{.Pace.Minutes}}" min="0" max="59" step="5" inputmode="numeric">
+              </label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Study days</legend>
+            <div class="checks">
+              {{range .Pace.Days}}<label><input type="checkbox" name="days" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
+            </div>
+          </fieldset>
+          <label><span>Deadline <span class="faint">(optional)</span></span>
+            <input type="date" name="deadline" value="{{.Pace.Deadline}}" min="{{.Today}}">
+          </label>
+          <div><button class="btn ghost" type="submit">Update the plan</button></div>
+        </form>
+      </section>
+
+      {{with .Done}}
+      <section class="card stack-small">
+        <h2>Finished</h2>
+        <ul class="list">
+          {{range .}}
+          <li>
+            <div class="row between"><span class="need-name">{{.Name}} to {{.To}}</span><span class="chip met">{{template "icon" "check"}}{{date .Day}}</span></div>
+            <p class="small muted">{{hours .Spent}} logged, {{hours .Planned}} planned</p>
+          </li>
+          {{end}}
+        </ul>
+      </section>
+      {{end}}
+
+      <section class="card stack-small">
+        <div class="card-head">
+          <h2>What changed</h2>
+          <p class="muted">Every change to the goal or to your progress, and what it did to the plan.</p>
+        </div>
+        <ol class="history">
+          {{range .History}}
+          <li>
+            <time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{when .At}}</time>
+            <div>
+              <p>{{.Summary}}</p>
+              {{with .Details}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+            </div>
+          </li>
+          {{end}}
+        </ol>
+        {{if .Older}}<p class="faint small">{{count .Older "earlier change"}} not shown.</p>{{end}}
+      </section>
+    </aside>
+  </div>
+</div>
+{{end}}
+{{end}}
+{{end}}

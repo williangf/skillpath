@@ -1,0 +1,168 @@
+{{define "main"}}
+{{if .Chooser}}{{template "chooser" .}}{{else}}{{template "gap" .}}{{end}}
+{{end}}
+
+{{/* The goal a profile has, set against what the person knows. */}}
+{{define "gap"}}
+{{with .Goal}}
+<div class="page-head">
+  <h1>{{.Title}}</h1>
+  <p>{{.Kind}} goal, set on {{when .Set}}. <a href="{{$.Base}}/goal?change">Choose another goal</a></p>
+</div>
+
+<div class="stack">
+  {{if .Description}}
+  <section class="card stack-small">
+    <h2>The project, in your words</h2>
+    <blockquote class="quote">{{.Description}}</blockquote>
+    {{with .By}}{{template "byline" .}}{{end}}
+  </section>
+  {{end}}
+
+  <section class="stats" aria-label="The gap in numbers">
+    <div class="stat missing"><b>{{.Missing}}</b><span>missing</span></div>
+    <div class="stat partial"><b>{{.Partial}}</b><span>partly there</span></div>
+    <div class="stat met"><b>{{.Met}}</b><span>already yours</span></div>
+    {{if .Dropped}}<div class="stat"><b>{{.Dropped}}</b><span>left out</span></div>{{end}}
+    <a class="stat accent" href="{{$.Base}}/path">
+      <b>{{hours .Left}}</b>
+      <span>{{count .Steps "step"}}{{if not .Finish.IsZero}}, done by {{date .Finish}}{{end}}. Open the path{{template "icon" "arrow"}}</span>
+    </a>
+  </section>
+
+  <section class="card stack-small">
+    <div class="card-head">
+      <h2>The gap, skill by skill</h2>
+      <p class="muted">What the goal asks for, what those skills build on, and where you stand on each. Change the level it asks for, move a skill to the front, or leave one out: the path follows.</p>
+    </div>
+    <ul class="list needs">
+      {{range .Needs}}
+      <li class="need-row{{if .CanRestore}} is-dropped{{end}}" data-item="need"{{if .CanRestore}} data-left-out{{end}}>
+        <div>
+          <div class="row">
+            <span class="need-name" data-name>{{.Name}}</span>
+            <span class="chip {{.Status}}">{{.Label}}</span>
+            {{if .Pinned}}<span class="chip accent">{{template "icon" "pin"}}First</span>{{end}}
+          </div>
+          {{with .Why}}<p class="need-why">{{.}}</p>{{end}}
+        </div>
+        <div class="fromto">
+          {{template "levels" .Bar}}
+          {{if eq .Status "met"}}<b>{{.Have}}</b>{{if ne .Have .Want}}<span class="faint">asks for {{.Want}}</span>{{end}}
+          {{else}}<span>{{.Have}}</span>{{template "icon" "arrow"}}<b>{{.Want}}</b>{{end}}
+        </div>
+        <div class="need-actions">
+          {{if .Levels}}
+          <form method="post" action="{{$.Base}}/goal/skills">
+            <input type="hidden" name="skill" value="{{.ID}}">
+            <select name="level" aria-label="Level the goal asks for in {{.Name}}" data-autosubmit>{{template "level-options" .Levels}}</select>
+            <noscript><button class="btn quiet" type="submit">Set</button></noscript>
+          </form>
+          {{end}}
+          {{if .CanPin}}<form method="post" action="{{$.Base}}/goal/skills/{{.ID}}/pin"><button class="btn quiet" type="submit" aria-label="Start with {{.Name}}">Start with this</button></form>{{end}}
+          {{if .CanUnpin}}<form method="post" action="{{$.Base}}/goal/skills/{{.ID}}/unpin"><button class="btn quiet" type="submit" aria-label="Let the plan place {{.Name}}">Let the plan place it</button></form>{{end}}
+          {{if .CanDrop}}<form method="post" action="{{$.Base}}/goal/skills/{{.ID}}/drop"><button class="btn quiet danger" type="submit" aria-label="Leave {{.Name}} out">Leave out</button></form>{{end}}
+          {{if .CanRestore}}<form method="post" action="{{$.Base}}/goal/skills/{{.ID}}/restore"><button class="btn quiet" type="submit" aria-label="Bring {{.Name}} back">Bring back</button></form>{{end}}
+        </div>
+      </li>
+      {{end}}
+    </ul>
+  </section>
+
+  <section class="card stack-small">
+    <div class="card-head">
+      <h2>Add something of your own</h2>
+      <p class="muted">A skill the goal does not ask for. Whatever it builds on comes along.</p>
+    </div>
+    <form method="post" action="{{$.Base}}/goal/skills" class="fields">
+      <label>Skill
+        <input type="text" name="skill" list="skill-names" required autocomplete="off">
+      </label>
+      <label>Up to
+        <select name="level">{{template "level-options" .Levels}}</select>
+      </label>
+      <div><button class="btn ghost" type="submit">{{template "icon" "plus"}}Add to the goal</button></div>
+    </form>
+    {{template "skill-names" .Catalog}}
+  </section>
+</div>
+{{end}}
+{{end}}
+
+{{/* The three ways to set a goal. */}}
+{{define "chooser"}}
+{{with .Chooser}}
+<div class="page-head">
+  {{if $.Goal}}
+  <h1>Choose another goal</h1>
+  <p>It takes the place of {{$.Goal.Title}}. Study time and finished steps recorded for that goal go with it; what you learned stays on your profile. <a href="{{$.Base}}/goal">Keep the goal you have</a></p>
+  {{else}}
+  <h1>Where do you want to get to?</h1>
+  <p>A role to grow into, a stack to pick up, or a project of your own. Every card is already measured against your profile.</p>
+  {{end}}
+</div>
+
+<div class="split">
+  <div class="stack">
+    <section>
+      <div class="section-head">
+        <h2>A role</h2>
+        <p class="legend">On each card: <span class="chip met">you have it</span> <span class="chip partial">partly there</span> <span class="chip missing">missing</span></p>
+      </div>
+      <div class="grid">{{range .Roles}}{{template "preset" .}}{{end}}</div>
+    </section>
+    <section>
+      <div class="section-head">
+        <h2>A stack</h2>
+        <p>A language and the tools around it, to the point of shipping something small.</p>
+      </div>
+      <div class="grid">{{range .Stacks}}{{template "preset" .}}{{end}}</div>
+    </section>
+  </div>
+
+  <section class="card stack-small lead-on-narrow beside" id="project">
+    <div class="card-head">
+      <h2>A project of your own</h2>
+      {{if .Reader}}
+      <p class="muted">Describe what you want to build. {{.Reader}} reads it and picks the skills it takes from the catalog, with a reason for each.</p>
+      {{else}}
+      <p class="muted">Describe what you want to build. No language model is configured, so your words are matched against the catalog's keywords: name the languages and tools.</p>
+      {{end}}
+    </div>
+    {{with .Draft}}
+    <div class="notice" role="alert">
+      {{template "icon" "alert"}}
+      <div><strong>{{.Problem.Title}}</strong>{{range .Problem.Details}} {{.}}{{end}}</div>
+    </div>
+    {{end}}
+    <form method="post" action="{{$.Base}}/goal/project" class="stack-small" data-busy="Reading your project">
+      <label><span>Title <span class="faint">(optional)</span></span>
+        <input type="text" name="title" maxlength="120" autocomplete="off" value="{{with .Draft}}{{.Title}}{{end}}">
+      </label>
+      <label>What you want to build
+        <textarea name="description" required maxlength="2000" rows="8" placeholder="A booking service for a small clinic: a REST API in Go with PostgreSQL behind it, shipped in Docker, with a React front end.">{{with .Draft}}{{.Description}}{{end}}</textarea>
+      </label>
+      <div><button class="btn" type="submit">{{template "icon" "spark"}}Work out what it takes</button></div>
+    </form>
+  </section>
+</div>
+{{end}}
+{{end}}
+
+{{define "preset"}}
+<article class="card tight preset" data-item="preset">
+  <h3>{{.Title}}</h3>
+  <p>{{.Summary}}</p>
+  <div class="tags">{{range .Skills}}<span class="chip {{.Status}}">{{.Name}}<span class="sr">: {{.Label}}</span></span>{{end}}</div>
+  {{if .Steps}}
+  <p class="small"><strong>{{hours .Left}}</strong> of study in {{count .Steps "step"}}</p>
+  {{else}}
+  <p class="small">Your profile already meets this.</p>
+  {{end}}
+  <form method="post" action="{{.Action}}">
+    <input type="hidden" name="preset" value="{{.ID}}">
+    {{if .Current}}<span class="chip accent">Your goal now</span>
+    {{else}}<button class="btn ghost" type="submit" aria-label="Choose {{.Title}}">Choose</button>{{end}}
+  </form>
+</article>
+{{end}}

@@ -1,0 +1,90 @@
+{{define "main"}}
+<div class="page-head">
+  <h1>{{.Name}}</h1>
+  {{with .Headline}}<p>{{.}}</p>{{end}}
+</div>
+
+<div class="split">
+  <section class="card stack-small">
+    <div class="card-head">
+      <h2>What you know</h2>
+      {{if .Skills}}
+      <p class="muted">{{count (len .Skills) "skill"}}. The level decides where a path starts; the years say how much of a skill carries over to the ones next to it.</p>
+      {{else}}
+      <p class="muted">Nothing yet. Add the languages and tools you work with.</p>
+      {{end}}
+    </div>
+    {{if .Skills}}
+    <ul class="list">
+      {{range .Skills}}
+      <li class="skill-row" data-item="skill">
+        <span class="need-name" data-name>{{.Name}}</span>
+        <div class="row end">
+          <form class="edit" method="post" action="{{$.Base}}/skills">
+            <input type="hidden" name="skill" value="{{.ID}}">
+            <select name="level" aria-label="Level in {{.Name}}" data-autosubmit>{{template "level-options" .Levels}}</select>
+            <input type="number" name="years" value="{{.Years}}" min="0" max="60" step="0.5" inputmode="decimal" placeholder="Years" aria-label="Years of {{.Name}}">
+            <button class="btn quiet" type="submit">Save</button>
+          </form>
+          <form method="post" action="{{$.Base}}/skills/{{.ID}}/remove">
+            <button class="btn quiet danger" type="submit" aria-label="Take {{.Name}} off the profile">{{template "icon" "trash"}}</button>
+          </form>
+        </div>
+      </li>
+      {{end}}
+    </ul>
+    {{end}}
+    <details class="guide">
+      <summary>What the levels mean</summary>
+      <dl>
+        {{range .Guide}}<dt>{{.Label}}</dt><dd>{{.Milestone}}</dd>{{end}}
+      </dl>
+    </details>
+  </section>
+
+  <div class="stack-small">
+    <section class="card stack-small">
+      <h2>Add a skill</h2>
+      <form method="post" action="{{.Base}}/skills" class="stack-small">
+        <label>Skill
+          <input type="text" name="skill" list="skill-names" required autocomplete="off" placeholder="Start typing: Go, React, SQL">
+        </label>
+        {{template "skill-names" .Catalog}}
+        <div class="fields">
+          <label>Level
+            <select name="level">{{template "level-options" .Levels}}</select>
+          </label>
+          <label><span>Years <span class="faint">(optional)</span></span>
+            <input type="number" name="years" min="0" max="60" step="0.5" inputmode="decimal">
+          </label>
+        </div>
+        <div><button class="btn" type="submit">{{template "icon" "plus"}}Add skill</button></div>
+      </form>
+    </section>
+
+    <section class="card stack-small">
+      {{if .Goal}}
+      <div class="card-head">
+        <h2>Working towards</h2>
+        <p>{{.Goal}}</p>
+      </div>
+      <div class="row">
+        <a class="btn" href="{{.Base}}/path">Open the path</a>
+        <a class="btn ghost" href="{{.Base}}/goal">See the gap</a>
+      </div>
+      <p class="muted small">Raising a level here finishes the steps of the path that led to it. Lowering one opens them again.</p>
+      {{else}}
+      <div class="card-head">
+        <h2>Next: a goal</h2>
+        <p class="muted">A role, a stack, or a project in your own words. The gap is measured against what is on this page.</p>
+      </div>
+      <div><a class="btn" href="{{.Base}}/goal">Pick a goal{{template "icon" "arrow"}}</a></div>
+      {{end}}
+    </section>
+
+    <form method="post" action="{{.Base}}/delete" data-confirm="Delete this profile, with its goal, its progress and its history?">
+      <button class="btn quiet danger" type="submit">{{template "icon" "trash"}}Delete this profile</button>
+    </form>
+  </div>
+</div>
+{{end}}

@@ -26,6 +26,7 @@ internal/learning  the use cases: profile, goal, progress, and the history of a 
 internal/advisor   the two questions for a model, and the rules that answer when it fails
 internal/phrase    hours, dates and counts as people read them
 internal/store     profiles in a SQLite file; the schema is in its migrations folder
+internal/web       the pages and the JSON API: handlers, embedded templates and static files
 docs/challenge     the brief and the stack tiers, copied from the kit
 .worklog           the decision log that is judged with the code
 scripts .githooks  the gate: scripts/check and the hackathon's own rules

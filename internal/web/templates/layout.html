@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{.Title}} · {{.App}}</title>
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+{{template "sprite"}}
+
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="/">{{template "mark"}}<span class="brand-name">{{.App}}</span></a>
+    {{with .Nav}}
+    <nav class="who" aria-label="Pages of this profile">
+      <span class="who-name">{{.Name}}</span>
+      <div class="tabs">
+        <a href="{{.Base}}"{{if eq .Active "profile"}} aria-current="page"{{end}}>Profile</a>
+        <a href="{{.Base}}/goal"{{if eq .Active "goal"}} aria-current="page"{{end}}>Goal</a>
+        <a href="{{.Base}}/path"{{if eq .Active "path"}} aria-current="page"{{end}}>Path</a>
+      </div>
+    </nav>
+    {{end}}
+    <span class="model" title="Who reads a project description and writes advice on a step">
+      <span class="dot{{with .Model.State}} {{.}}{{end}}" data-light="{{.Model.State}}"></span><span class="model-full">{{.Model.Text}}</span><span class="model-short">{{.Model.Short}}</span>
+    </span>
+  </div>
+</header>
+
+<main id="main">
+  {{range .Notes}}
+  <div class="flash{{if .Error}} error{{end}}" role="status" data-note="{{if .Error}}refused{{else}}done{{end}}">
+    {{if .Error}}{{template "icon" "alert"}}{{else}}{{template "icon" "check-circle"}}{{end}}
+    <div class="grow">
+      <p class="flash-title" data-note-title>{{.Title}}</p>
+      {{with .Details}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    </div>
+    <button class="btn quiet flash-close" type="button" data-dismiss aria-label="Put this note away">{{template "icon" "x"}}</button>
+  </div>
+  {{end}}
+  {{template "main" .}}
+</main>
+
+<footer>
+  <div class="foot">
+    {{with .Demo}}
+    <section class="demo" aria-label="Controls for a demonstration">
+      <p class="demo-title">Demo controls <span class="faint">only there when the service is started with -demo</span></p>
+      {{with .Faults}}
+      <form method="post" action="/demo/model">
+        <input type="hidden" name="back" value="{{$.Here}}">
+        <label>When the model is called, make it
+          <select name="reason">{{range .}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        </label>
+        <button class="btn ghost" type="submit">Apply</button>
+      </form>
+      {{end}}
+      {{with .Today}}
+      <form method="post" action="/demo/clock">
+        <input type="hidden" name="back" value="{{$.Here}}">
+        <span>Today is <strong>{{.}}</strong>. Let time pass:</span>
+        <button class="btn ghost" type="submit" name="days" value="1">A day</button>
+        <button class="btn ghost" type="submit" name="days" value="7">A week</button>
+      </form>
+      {{end}}
+    </section>
+    {{end}}
+    <p>{{.App}} plans from a skill catalog with rules of its own. A language model reads project descriptions and writes advice on a step; when it cannot answer, the rules do, and the page says so. Days are counted in the time zone of the machine the service runs on.</p>
+  </div>
+</footer>
+</body>
+</html>

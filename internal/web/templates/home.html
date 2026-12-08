@@ -1,0 +1,71 @@
+{{define "main"}}
+<section class="hero">
+  <h1>A learning path that starts from what you already know.</h1>
+  <p>Say what you can do today and where you want to get to: a role, a new stack, or a project of your own. {{.App}} works out what is missing, puts it in an order where each step builds on the one before, and tells you how long it takes, counting what your experience already covers.</p>
+  <div class="row">
+    <form method="post" action="/profiles/example">
+      <button class="btn big" type="submit">{{template "icon" "spark"}}Try it with an example profile</button>
+    </form>
+    <a class="btn ghost big" href="#new">Start your own</a>
+  </div>
+</section>
+
+<div class="stack">
+  {{if .Profiles}}
+  <section>
+    <div class="section-head">
+      <h2>Profiles</h2>
+      <p>{{count (len .Profiles) "profile"}} kept by this service</p>
+    </div>
+    <div class="grid">
+      {{range .Profiles}}
+      <a class="card profile-card" href="{{.URL}}">
+        <h3>{{.Name}}</h3>
+        {{with .Headline}}<p class="muted small">{{.}}</p>{{end}}
+        <div class="meta">
+          <span>{{count .Skills "skill"}}</span>
+          {{if .Goal}}<span>{{template "icon" "flag"}}{{.Goal}}</span>{{else}}<span>No goal yet</span>{{end}}
+        </div>
+      </a>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+
+  <section class="card stack-small" id="new">
+    <div class="card-head">
+      <h2>Start a profile</h2>
+      <p class="muted">A name to tell profiles apart is all it takes. Your skills come next.</p>
+    </div>
+    <form method="post" action="/profiles" class="fields">
+      <label>Name
+        <input type="text" name="name" required maxlength="80" autocomplete="off">
+      </label>
+      <label><span>What you do today <span class="faint">(optional)</span></span>
+        <input type="text" name="headline" maxlength="140" autocomplete="off" placeholder="Front-end developer, five years of React">
+      </label>
+      <div><button class="btn" type="submit">Create profile</button></div>
+    </form>
+  </section>
+
+  <section aria-label="How it works">
+    <ol class="how">
+      <li class="card tight">
+        <span class="num">1</span>
+        <h3>Profile</h3>
+        <p>List the languages and tools you work with, and how well you know each one.</p>
+      </li>
+      <li class="card tight">
+        <span class="num">2</span>
+        <h3>Gap</h3>
+        <p>Pick a goal and see what you already have, what is partly there and what is missing.</p>
+      </li>
+      <li class="card tight">
+        <span class="num">3</span>
+        <h3>Path</h3>
+        <p>Take the steps in order. Log your study time, mark steps done, and see the dates move when the plan changes.</p>
+      </li>
+    </ol>
+  </section>
+</div>
+{{end}}
