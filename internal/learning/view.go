@@ -5,6 +5,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/williangf/skillpath/internal/catalog"
 	"github.com/williangf/skillpath/internal/phrase"
 	"github.com/williangf/skillpath/internal/planner"
 )
@@ -30,7 +31,10 @@ type PlanView struct {
 	Finished time.Duration // the planned time of the steps already done
 	Finish   planner.Day   // no date when nothing is left
 
-	Budget *planner.Budget // nil without a deadline
+	// Budget measures what is left to study against the deadline. It is
+	// nil without a deadline, and once nothing is left to study: there is
+	// then nothing to fit before any day.
+	Budget *planner.Budget
 
 	// Drift is what the passing of time did to the plan since it was last
 	// recorded: nobody changed anything, and the finish moved all the
@@ -66,6 +70,22 @@ func (v PlanView) Progress() float64 {
 		return 1
 	}
 	return float64(v.Finished+v.Effort-v.Left) / float64(total)
+}
+
+// Percent returns Progress in whole percent, rounded down: 100 means there,
+// and not nearly there. It is worked out in whole seconds and not from
+// Progress, because a share such as 29 hours of 100 has no exact fraction
+// and would come out as 28.
+func (v PlanView) Percent() int {
+	total := v.Finished + v.Effort
+	if total <= 0 || v.Left <= 0 {
+		return 100
+	}
+	behind, all := int64((total-v.Left)/time.Second), int64(total/time.Second)
+	if all == 0 {
+		return 0 // less than a second of study in all, and some of it is left
+	}
+	return int(min(behind*100/all, 99))
 }
 
 // Count returns how many needs of the gap have a status.
@@ -116,6 +136,9 @@ func (s *Service) Preview(d Draft) (View, error) {
 	for _, k := range d.Skills {
 		if err := s.checkKnown(k); err != nil {
 			return View{}, err
+		}
+		if p.Level(k.Skill) != catalog.None {
+			return View{}, invalidf("%s is listed twice.", s.catalog.Name(k.Skill))
 		}
 		p.know(k)
 	}
@@ -184,7 +207,7 @@ func (s *Service) view(p Profile, m moment) (View, error) {
 		Finish:   w.timeline.Finish,
 		Drift:    s.drift(g, w.snapshot(), m),
 	}
-	if !g.Deadline.IsZero() {
+	if !g.Deadline.IsZero() && w.timeline.Left > 0 {
 		budget := w.calendar.Fit(w.timeline, g.Deadline)
 		pv.Budget = &budget
 	}

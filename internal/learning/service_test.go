@@ -212,6 +212,7 @@ func TestStudyingAtThePaceKeepsTheFinish(t *testing.T) {
 	e := w.last(id)
 	want := []string{
 		"Golang to intermediate: 1h 30m of 51h done.",
+		"Your note: Tour of Go",
 		"1h 30m less to study: 264h 30m left, down from 266h.",
 	}
 	if e.Kind != learning.SessionLogged || e.Summary != "1h 30m logged for Golang" || !slices.Equal(e.Details, want) {
@@ -518,6 +519,19 @@ func TestChangingTheGoal(t *testing.T) {
 	if n, _ := need(kubernetes); n.Want != catalog.Intermediate {
 		t.Errorf("Kubernetes is wanted at %v, want intermediate", n.Want)
 	}
+	// The history says what happened: the skill was there, and the level
+	// asked of it moved.
+	if e := w.last(id); e.Kind != learning.SkillAdded || e.Summary != "The goal now asks for Kubernetes at intermediate, not beginner" {
+		t.Errorf("event = %+v", e)
+	}
+	// Asking for what the goal says already changes nothing, and is not
+	// written down as a change.
+	before := len(w.events(id))
+	wantInvalid(t, failure(w.svc.AddToGoal(ctx, id, planner.Target{Skill: kubernetes, Level: catalog.Intermediate})),
+		"The goal already asks for Kubernetes at intermediate.")
+	if got := len(w.events(id)); got != before {
+		t.Errorf("the history has %d events after a change that was refused, want %d", got, before)
+	}
 	wantInvalid(t, failure(w.svc.AddToGoal(ctx, id, planner.Target{Skill: kubernetes})), "Pick a level")
 	wantInvalid(t, failure(w.svc.AddToGoal(ctx, id, planner.Target{Skill: 999999, Level: catalog.Beginner})), "not in the catalog")
 
@@ -554,7 +568,21 @@ func TestChangingTheGoal(t *testing.T) {
 	}
 	wantInvalid(t, failure(w.svc.RestoreToGoal(ctx, id, postgres)), "PostgreSQL was not left out")
 
-	// Adding a skill that was left out brings it back as well.
+	// Adding a skill that was left out brings it back as well: at the
+	// level the goal asked for all along...
+	if _, err := w.svc.DropFromGoal(ctx, id, postgres); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.AddToGoal(ctx, id, planner.Target{Skill: postgres, Level: catalog.Intermediate}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := need(postgres); n.Status == planner.Dropped || n.Want != catalog.Intermediate || !onPath(postgres) {
+		t.Errorf("PostgreSQL after it was added again = %+v", n)
+	}
+	if e := w.last(id); e.Summary != "PostgreSQL back on the plan" || e.Details[0] != "1 step added: PostgreSQL to intermediate." {
+		t.Errorf("event = %+v", e)
+	}
+	// ...or at another one.
 	if _, err := w.svc.DropFromGoal(ctx, id, postgres); err != nil {
 		t.Fatal(err)
 	}
@@ -563,6 +591,41 @@ func TestChangingTheGoal(t *testing.T) {
 	}
 	if n, _ := need(postgres); n.Status == planner.Dropped || n.Want != catalog.Beginner || n.Origin != planner.FromGoal {
 		t.Errorf("PostgreSQL after it was added again = %+v", n)
+	}
+	if e := w.last(id); e.Summary != "The goal now asks for PostgreSQL at beginner, not intermediate" {
+		t.Errorf("event = %+v", e)
+	}
+}
+
+// A goal that is set begins: what was logged for the one before goes with
+// it. The goal a profile already has is therefore not set a second time,
+// which is what a form sent twice asks for.
+func TestTheSameGoalIsNotSetTwice(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	id := w.goBackend()
+	if _, err := w.svc.LogSession(ctx, id, learning.Session{Skill: w.id("Golang"), Spent: 2 * hour}); err != nil {
+		t.Fatal(err)
+	}
+	before := w.view(id).Profile.Goal
+
+	wantInvalid(t, failure(w.svc.SetPresetGoal(ctx, id, "go-backend-developer")), "Go backend developer is the goal of this profile already.")
+	after := w.view(id).Profile.Goal
+	if len(after.Sessions) != 1 || len(after.Events) != len(before.Events) || !after.Set.Equal(before.Set) {
+		t.Errorf("the goal after it was set again: %d sessions, %d events, set at %v; want it as it was: 1, %d, %v",
+			len(after.Sessions), len(after.Events), after.Set, len(before.Events), before.Set)
+	}
+
+	// Another goal in between, and the first one starts from nothing.
+	if _, err := w.svc.SetPresetGoal(ctx, id, "stack-rust"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.SetPresetGoal(ctx, id, "go-backend-developer"); err != nil {
+		t.Fatalf("SetPresetGoal() after another goal: %v", err)
+	}
+	if g := w.view(id).Profile.Goal; len(g.Sessions) != 0 || g.Preset != "go-backend-developer" {
+		t.Errorf("the goal after it was chosen anew: %d sessions towards %q", len(g.Sessions), g.Preset)
 	}
 }
 
@@ -669,6 +732,58 @@ func TestPaceAndDeadline(t *testing.T) {
 	wantInvalid(t, failure(w.svc.SetPresetGoal(ctx, id, "no-such-goal")), "There is no ready-made goal")
 }
 
+// A deadline is what the rest of the path is measured against. Once nothing
+// is left to study there is nothing to measure, whenever the deadline was:
+// a goal that is reached is not on track for a day that has gone by.
+func TestADeadlineIsForWhatIsLeft(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	id := w.example()
+	git := w.id("Git")
+	// The example profile has the whole TypeScript stack, and Git at
+	// intermediate: one step is left.
+	if _, err := w.svc.SetPresetGoal(ctx, id, "stack-typescript"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.AddToGoal(ctx, id, planner.Target{Skill: git, Level: catalog.Advanced}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := monday.AddDays(60)
+	if _, err := w.svc.SetPace(ctx, id, planner.DefaultPace, deadline); err != nil {
+		t.Fatal(err)
+	}
+	plan := w.plan(id)
+	if len(plan.Steps) != 1 || plan.Budget == nil || !plan.Budget.OnTrack() || plan.Budget.Deadline != deadline {
+		t.Fatalf("plan = %d steps with budget %+v, want one step that fits before the deadline", len(plan.Steps), plan.Budget)
+	}
+
+	// The planned time goes in, a few hours a day. The step stays open
+	// until the person says they are there, and nothing is left to fit.
+	for left := plan.Left; left > 0; left -= min(left, 4*hour) {
+		if _, err := w.svc.LogSession(ctx, id, learning.Session{Skill: git, Spent: min(left, 4*hour)}); err != nil {
+			t.Fatal(err)
+		}
+		w.clock.skipDays(1)
+	}
+	if plan := w.plan(id); len(plan.Steps) != 1 || plan.Left != 0 || plan.Budget != nil {
+		t.Errorf("with the time in: %d steps, %v left, budget %+v; want one open step, nothing left and no budget", len(plan.Steps), plan.Left, plan.Budget)
+	}
+
+	// The deadline goes by, and then the step is done.
+	w.clock.skipDays(90)
+	if _, err := w.svc.Complete(ctx, id, w.key("Git", catalog.Advanced)); err != nil {
+		t.Fatal(err)
+	}
+	plan = w.plan(id)
+	if !plan.Reached() || plan.Budget != nil {
+		t.Errorf("after the last step: reached %t, budget %+v; want a reached goal with nothing measured", plan.Reached(), plan.Budget)
+	}
+	if got := w.view(id).Profile.Goal.Deadline; got != deadline {
+		t.Errorf("the goal's deadline is %v, want it kept as %v", got, deadline)
+	}
+}
+
 func TestProjectGoal(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -730,9 +845,26 @@ func TestProjectGoal(t *testing.T) {
 		t.Errorf("the advisor was asked %d times for input that was never going to be used", w.advisor.interpreted-asked)
 	}
 
-	// An answer without a usable skill changes nothing.
-	w.advisor.reading = learning.Interpretation{Targets: []learning.Target{{Skill: 999999, Level: catalog.Beginner}}}
-	wantInvalid(t, failure(w.svc.SetProjectGoal(ctx, id, "", "Something with a blockchain.")), "Nothing in that description matches")
+	// An answer without a usable skill changes nothing. The person is told
+	// who looked, because a description the rules can place nothing in may
+	// be one a model reads well.
+	const nothing = "Nothing in that description matches a skill in the catalog. " +
+		"Name the languages and tools the project uses, or pick a ready-made goal."
+	for _, tt := range []struct {
+		by   learning.Provenance
+		want string
+	}{
+		{learning.Provenance{}, nothing},
+		{learning.Provenance{Source: learning.FromModel, Model: "test-model"}, nothing},
+		{learning.Provenance{Source: learning.FromRules, Notice: " The model did not\nanswer in time. "},
+			nothing + " The model did not answer in time."},
+	} {
+		w.advisor.reading = learning.Interpretation{Targets: []learning.Target{{Skill: 999999, Level: catalog.Beginner}}, By: tt.by}
+		err := failure(w.svc.SetProjectGoal(ctx, id, "", "Something with a blockchain."))
+		if bad, ok := errors.AsType[*learning.InvalidError](err); !ok || bad.Reason != tt.want {
+			t.Errorf("SetProjectGoal() with nothing usable from %+v: error = %v, want an InvalidError that says %q", tt.by, err, tt.want)
+		}
+	}
 	down := errors.New("the advisor is down")
 	w.advisor.err = down
 	if _, err := w.svc.SetProjectGoal(ctx, id, "", description); !errors.Is(err, down) || !errors.Is(err, learning.ErrAdvisor) {
@@ -898,6 +1030,9 @@ func TestPreview(t *testing.T) {
 		{"two goals", learning.Draft{Preset: "stack-go", Targets: []planner.Target{redis}}, "not both"},
 		{"an unknown preset", learning.Draft{Preset: "stack-cobol"}, "There is no ready-made goal"},
 		{"a skill listed twice", learning.Draft{Targets: []planner.Target{redis, redis}}, "Redis is listed twice"},
+		{"a skill known twice", learning.Draft{Preset: "stack-go", Skills: []learning.Known{
+			{Skill: redis.Skill, Level: catalog.Expert}, {Skill: redis.Skill, Level: catalog.Beginner},
+		}}, "Redis is listed twice"},
 		{"a target without a level", learning.Draft{Targets: []planner.Target{{Skill: redis.Skill}}}, "Pick a level"},
 		{"too many targets", learning.Draft{Targets: slices.Repeat([]planner.Target{redis}, 41)}, "up to 40 skills"},
 		{"a skill without a level", learning.Draft{Skills: []learning.Known{{Skill: redis.Skill}}, Preset: "stack-go"}, "Pick a level"},

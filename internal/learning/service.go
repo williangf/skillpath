@@ -151,6 +151,13 @@ func (s *Service) SetPresetGoal(ctx context.Context, id uuid.UUID, presetID stri
 		return Outcome{}, invalidf("There is no ready-made goal called %q.", cut(line(presetID), maxName))
 	}
 	return s.change(ctx, id, GoalSet, func(p *Profile, m moment) (note, error) {
+		// Setting a goal begins it: the sessions, the finished steps and
+		// the history belong to the goal they were made for. The same
+		// goal set a second time, as a form sent twice does, would throw
+		// them away and leave everything looking the same.
+		if g := p.Goal; g != nil && g.Preset == preset.ID {
+			return note{}, invalidf("%s is the goal of this profile already.", preset.Title)
+		}
 		p.Goal = presetGoal(p, preset, m.at)
 		return note{summary: "Goal set: " + preset.Title}, nil
 	})
@@ -183,12 +190,14 @@ func (s *Service) SetProjectGoal(ctx context.Context, id uuid.UUID, title, descr
 		return Outcome{}, fmt.Errorf("%w: reading a project description: %w", ErrAdvisor, err)
 	}
 	targets := s.sound(reading.Targets)
+	by := signed(reading.By)
 	if len(targets) == 0 {
-		return Outcome{}, invalidf("Nothing in that description matches a skill in the catalog. " +
-			"Name the languages and tools the project uses, or pick a ready-made goal.")
+		// Who looked is part of the answer here as well: a description
+		// the rules can place nothing in may be one a model reads well.
+		return Outcome{}, invalidf("%s", strings.TrimSpace("Nothing in that description matches a skill in the catalog. "+
+			"Name the languages and tools the project uses, or pick a ready-made goal. "+by.Notice))
 	}
 	title = cmp.Or(title, cut(line(reading.Title), maxTitle), "My project")
-	by := signed(reading.By)
 
 	return s.change(ctx, id, GoalSet, func(p *Profile, m moment) (note, error) {
 		g := newGoal(p, ProjectGoal, title, m.at)
@@ -208,7 +217,8 @@ func (s *Service) SetProjectGoal(ctx context.Context, id uuid.UUID, title, descr
 }
 
 // AddToGoal puts a skill on the goal at a level, or changes the level the
-// goal asks for. A skill the person had left out comes back.
+// goal asks for. A skill the person had left out comes back. Asking for
+// what the goal already says is refused: nothing would change.
 func (s *Service) AddToGoal(ctx context.Context, id uuid.UUID, t planner.Target) (Outcome, error) {
 	if err := s.checkTarget(t); err != nil {
 		return Outcome{}, err
@@ -218,16 +228,26 @@ func (s *Service) AddToGoal(ctx context.Context, id uuid.UUID, t planner.Target)
 		if g == nil {
 			return note{}, ErrNoGoal
 		}
+		name := s.catalog.Name(t.Skill)
+		leftOut := slices.Contains(g.Dropped, t.Skill)
 		g.Dropped = slices.DeleteFunc(g.Dropped, func(d catalog.SkillID) bool { return d == t.Skill })
-		if i, ok := g.target(t.Skill); ok {
-			g.Targets[i].Level = t.Level
-		} else {
+
+		i, asked := g.target(t.Skill)
+		switch {
+		case !asked:
 			if len(g.Targets) >= maxTargets {
 				return note{}, invalidf("A goal holds up to %d skills.", maxTargets)
 			}
 			g.Targets = append(g.Targets, Target{Skill: t.Skill, Level: t.Level, Added: true})
+			return note{summary: fmt.Sprintf("%s added to the goal at %s", name, t.Level)}, nil
+		case g.Targets[i].Level != t.Level:
+			was := g.Targets[i].Level
+			g.Targets[i].Level = t.Level
+			return note{summary: fmt.Sprintf("The goal now asks for %s at %s, not %s", name, t.Level, was)}, nil
+		case leftOut:
+			return note{summary: name + " back on the plan"}, nil
 		}
-		return note{summary: fmt.Sprintf("%s added to the goal at %s", s.catalog.Name(t.Skill), t.Level)}, nil
+		return note{}, invalidf("The goal already asks for %s at %s.", name, t.Level)
 	})
 }
 

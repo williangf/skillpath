@@ -67,6 +67,11 @@ func (s *Service) LogSession(ctx context.Context, id uuid.UUID, in Session) (Out
 			summary: fmt.Sprintf("%s logged for %s", phrase.Hours(session.Spent), skill.Name),
 			details: []string{fmt.Sprintf("%s: %s of %s done.", s.stepName(step.Key()), phrase.Hours(done), phrase.Hours(step.Effort))},
 		}
+		if session.Note != "" {
+			// What the person wrote about the session is theirs to read
+			// again, and the history of the goal is where they will.
+			n.details = append(n.details, "Your note: "+session.Note)
+		}
 		if done >= step.Effort {
 			n.details = append(n.details, "The planned time is in. Check yourself against the milestone, then mark the step done.")
 		}
