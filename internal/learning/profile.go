@@ -36,6 +36,7 @@ type InvalidError struct {
 	Reason string
 }
 
+// Error returns the reason, which is the whole message.
 func (e *InvalidError) Error() string { return e.Reason }
 
 func invalidf(format string, args ...any) error {
@@ -102,7 +103,7 @@ type Goal struct {
 
 	Sessions []Session    // study time, oldest first
 	Done     []Completion // finished steps, oldest first
-	Briefs   []Briefing   // explanations of steps, at most one for each step
+	Briefs   []Briefing   // advice on steps, at most one for each stretch of a skill
 
 	// The plan as it stood when it was last recorded, kept so that the
 	// next plan can be compared with it.
@@ -284,10 +285,18 @@ func (g *Goal) unfinish(skill catalog.SkillID, level catalog.Level) {
 	})
 }
 
-// brief returns the advice kept for a step.
+// asks returns the request for advice on a step of the goal.
+func (g *Goal) asks(step planner.Step) BriefRequest {
+	return BriefRequest{Goal: g.Title, Step: step}
+}
+
+// brief returns the advice kept for a step: what was written for the same
+// stretch of the same skill, when the adviser was told about the step what
+// it would be told today.
 func (g *Goal) brief(step planner.Step) (Briefing, bool) {
+	basis := g.asks(step).basis()
 	i := slices.IndexFunc(g.Briefs, func(b Briefing) bool {
-		return b.Skill == step.Skill && b.From == step.From && b.To == step.To
+		return b.Skill == step.Skill && b.From == step.From && b.To == step.To && b.Basis == basis
 	})
 	if i < 0 {
 		return Briefing{}, false
@@ -296,9 +305,11 @@ func (g *Goal) brief(step planner.Step) (Briefing, bool) {
 }
 
 // keep stores the advice for a step in place of what was there for it.
+// Advice for another stretch of the same skill stays: the person may be
+// back where it starts.
 func (g *Goal) keep(b Briefing) {
 	g.Briefs = slices.DeleteFunc(g.Briefs, func(o Briefing) bool {
-		return o.Skill == b.Skill && o.To == b.To
+		return o.Skill == b.Skill && o.From == b.From && o.To == b.To
 	})
 	g.Briefs = append(g.Briefs, b)
 }

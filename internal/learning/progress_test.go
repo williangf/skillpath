@@ -2,10 +2,13 @@ package learning_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/williangf/skillpath/internal/catalog"
 	"github.com/williangf/skillpath/internal/learning"
@@ -331,6 +334,9 @@ func TestTheOutcomeWithoutAGoal(t *testing.T) {
 	}
 }
 
+// aModel signs an answer the way a language model's adapter does.
+var aModel = learning.Provenance{Source: learning.FromModel, Model: "test-model"}
+
 // Advice takes a while to write. What happened to the profile in the
 // meantime decides what becomes of it.
 func TestBriefWhileTheProfileMovesOn(t *testing.T) {
@@ -343,7 +349,7 @@ func TestBriefWhileTheProfileMovesOn(t *testing.T) {
 		id := w.goBackend()
 		key := w.key("Golang", catalog.Intermediate)
 
-		w.advisor.briefing = learning.Briefing{Focus: "The slow answer."}
+		w.advisor.briefing = learning.Briefing{Focus: "The slow answer.", By: aModel}
 		w.advisor.meanwhile = func() {
 			w.advisor.briefing.Focus = "The quick answer."
 			if _, err := w.svc.Brief(ctx, id, key, false); err != nil {
@@ -371,6 +377,194 @@ func TestBriefWhileTheProfileMovesOn(t *testing.T) {
 		kept = w.view(id).Profile.Goal.Briefs
 		if err != nil || b.Focus != "The slow answer." || len(kept) != 1 || kept[0].Focus != b.Focus {
 			t.Errorf("fresh Brief() = %q, %v, kept %+v; want the answer to this question", b.Focus, err, kept)
+		}
+	})
+
+	// The rules write in a model's place when it fails. Their answer is
+	// shown, and it does not stand in the way of asking the model again.
+	t.Run("the rules answered first", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "What the rules say.", By: learning.Provenance{Source: learning.FromRules, Notice: "The model did not answer."}}
+		if _, err := w.svc.Brief(ctx, id, key, false); err != nil {
+			t.Fatalf("Brief() error: %v", err)
+		}
+		if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 1 || kept[0].Focus != "What the rules say." {
+			t.Fatalf("kept %+v, want the answer of the rules, to be shown", kept)
+		}
+
+		w.advisor.briefing = learning.Briefing{Focus: "What the model says.", By: aModel}
+		b, err := w.svc.Brief(ctx, id, key, false)
+		kept := w.view(id).Profile.Goal.Briefs
+		if err != nil || b.Focus != "What the model says." || w.advisor.briefed != 2 || len(kept) != 1 || kept[0].Focus != b.Focus {
+			t.Errorf("Brief() after the rules = %q, %v after %d questions, kept %+v; want the model asked again and its answer kept", b.Focus, err, w.advisor.briefed, kept)
+		}
+
+		// A fresh answer takes the place of what was there, whoever wrote
+		// either: the person asked for it, and it says where it came from.
+		w.advisor.briefing = learning.Briefing{Focus: "The rules, on a bad day."}
+		b, err = w.svc.Brief(ctx, id, key, true)
+		kept = w.view(id).Profile.Goal.Briefs
+		if err != nil || b.By.Source != learning.FromRules || len(kept) != 1 || kept[0].Focus != "The rules, on a bad day." {
+			t.Errorf("fresh Brief() = %q by %s, %v, kept %+v; want the new answer in place of the model's", b.Focus, b.By.Source, err, kept)
+		}
+	})
+
+	// Two people ask while the model is failing for one of them: the
+	// answer of the model is the one that stays.
+	t.Run("the rules answered meanwhile", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "The model, slowly.", By: aModel}
+		w.advisor.meanwhile = func() {
+			w.advisor.briefing = learning.Briefing{Focus: "The rules, quickly."}
+			if _, err := w.svc.Brief(ctx, id, key, false); err != nil {
+				t.Errorf("the second Brief() error: %v", err)
+			}
+		}
+		b, err := w.svc.Brief(ctx, id, key, false)
+		kept := w.view(id).Profile.Goal.Briefs
+		if err != nil || b.Focus != "The model, slowly." || len(kept) != 1 || kept[0].Focus != b.Focus {
+			t.Errorf("Brief() = %q, %v, kept %+v; want the answer of the model", b.Focus, err, kept)
+		}
+	})
+
+	t.Run("the step was finished", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "Advice for a step that is behind you.", By: aModel}
+		w.advisor.meanwhile = func() {
+			if _, err := w.svc.Complete(ctx, id, key); err != nil {
+				t.Errorf("Complete() error: %v", err)
+			}
+		}
+		_, err := w.svc.Brief(ctx, id, key, false)
+		wantInvalid(t, err, "The path changed while the advice was being written")
+		if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 0 {
+			t.Errorf("advice was kept for a step that is no longer on the path: %+v", kept)
+		}
+	})
+
+	t.Run("the step starts somewhere else", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "Advice from nothing.", By: aModel}
+		w.advisor.meanwhile = func() {
+			if _, err := w.svc.SetSkill(ctx, id, learning.Known{Skill: w.id("Golang"), Level: catalog.Beginner}); err != nil {
+				t.Errorf("SetSkill() error: %v", err)
+			}
+		}
+		_, err := w.svc.Brief(ctx, id, key, false)
+		wantInvalid(t, err, "The path changed while the advice was being written")
+		if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 0 {
+			t.Errorf("advice written from nothing was kept for a step that starts at beginner: %+v", kept)
+		}
+	})
+
+	t.Run("what the person brings along changed", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "You know TypeScript, so skim the types.", By: aModel}
+		w.advisor.meanwhile = func() {
+			if _, err := w.svc.RemoveSkill(ctx, id, w.id("TypeScript")); err != nil {
+				t.Errorf("RemoveSkill() error: %v", err)
+			}
+		}
+		_, err := w.svc.Brief(ctx, id, key, false)
+		wantInvalid(t, err, "The path changed while the advice was being written")
+		if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 0 {
+			t.Errorf("advice for someone who knows TypeScript was kept for someone who does not: %+v", kept)
+		}
+	})
+
+	// The store is the only thing between a question and its answer, and
+	// not everything that writes to it is this service.
+	t.Run("the goal is gone", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.goBackend()
+
+		w.advisor.briefing = learning.Briefing{Focus: "Advice for no goal.", By: aModel}
+		w.advisor.meanwhile = func() {
+			w.store.tamper(id, func(p *learning.Profile) { p.Goal = nil })
+		}
+		_, err := w.svc.Brief(t.Context(), id, w.key("Golang", catalog.Intermediate), false)
+		wantInvalid(t, err, "The goal changed while the advice was being written")
+	})
+
+	t.Run("the goal cannot be planned any more", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+
+		w.advisor.briefing = learning.Briefing{Focus: "Advice for a goal that broke.", By: aModel}
+		w.advisor.meanwhile = func() {
+			w.store.tamper(id, func(p *learning.Profile) { p.Goal.Targets[0].Skill = 999999 })
+		}
+		b, err := w.svc.Brief(ctx, id, w.key("Golang", catalog.Intermediate), false)
+		if _, input := errors.AsType[*learning.InvalidError](err); err == nil || input || errors.Is(err, learning.ErrAdvisor) {
+			t.Errorf("Brief() = %+v, %v; want a failure that is neither the person's doing nor the advisor's", b, err)
+		}
+		if p, err := w.svc.Profile(ctx, id); err != nil || len(p.Goal.Briefs) != 0 {
+			t.Errorf("advice was kept on a goal that cannot be planned: %+v, %v", p.Goal.Briefs, err)
+		}
+	})
+
+	t.Run("the goal could not be planned to begin with", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.goBackend()
+		w.store.tamper(id, func(p *learning.Profile) { p.Goal.Targets[0].Skill = 999999 })
+
+		w.advisor.briefing = learning.Briefing{Focus: "Advice on a step that is on no path.", By: aModel}
+		b, err := w.svc.Brief(t.Context(), id, w.key("Golang", catalog.Intermediate), false)
+		if _, input := errors.AsType[*learning.InvalidError](err); err == nil || input || errors.Is(err, learning.ErrAdvisor) {
+			t.Errorf("Brief() = %+v, %v; want a failure that is neither the person's doing nor the advisor's", b, err)
+		}
+		if w.advisor.briefed != 0 {
+			t.Errorf("the advisor was asked %d times about a path that could not be worked out", w.advisor.briefed)
+		}
+	})
+
+	// A change that leaves the step where it was is no reason to throw the
+	// answer away.
+	t.Run("the rest of the path changed", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		ctx := t.Context()
+		id := w.goBackend()
+		key := w.key("Golang", catalog.Intermediate)
+
+		w.advisor.briefing = learning.Briefing{Focus: "Still good.", By: aModel}
+		w.advisor.meanwhile = func() {
+			if _, err := w.svc.DropFromGoal(ctx, id, w.id("Microservices")); err != nil {
+				t.Errorf("DropFromGoal() error: %v", err)
+			}
+		}
+		b, err := w.svc.Brief(ctx, id, key, false)
+		if kept := w.view(id).Profile.Goal.Briefs; err != nil || b.Focus != "Still good." || len(kept) != 1 {
+			t.Errorf("Brief() = %q, %v, kept %+v; want the answer kept", b.Focus, err, kept)
 		}
 	})
 
@@ -491,7 +685,7 @@ func TestBriefAsksAboutTheStepAsItStandsToday(t *testing.T) {
 	ctx := t.Context()
 	id := w.goBackend()
 	key := w.key("Golang", catalog.Intermediate)
-	w.advisor.briefing = learning.Briefing{Focus: "From nothing."}
+	w.advisor.briefing = learning.Briefing{Focus: "From nothing.", By: aModel}
 
 	if _, err := w.svc.Brief(ctx, id, key, false); err != nil {
 		t.Fatal(err)
@@ -505,15 +699,356 @@ func TestBriefAsksAboutTheStepAsItStandsToday(t *testing.T) {
 	if got := w.step(id, "Golang").Brief; got != nil {
 		t.Errorf("the step from beginner shows advice written for a start from nothing: %+v", got)
 	}
-	w.advisor.briefing = learning.Briefing{Focus: "From beginner."}
+	w.advisor.briefing = learning.Briefing{Focus: "From beginner.", By: aModel}
 	b, err := w.svc.Brief(ctx, id, key, false)
 	if err != nil || b.Focus != "From beginner." || b.From != catalog.Beginner || w.advisor.lastBrief.Step.From != catalog.Beginner {
 		t.Errorf("Brief() = %+v, %v; the advisor was asked about a step from %v", b, err, w.advisor.lastBrief.Step.From)
 	}
-	if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 1 {
-		t.Errorf("%d briefings are kept for one step, want the newer one alone", len(kept))
-	}
 	if got := planner.DayOf(b.At); got != monday {
 		t.Errorf("the briefing is dated %v, want %v", got, monday)
+	}
+
+	// Both are kept, each for the stretch it was written for. Someone who
+	// turns out to start from nothing after all finds the first one again,
+	// and the model is not asked for what it has already written.
+	if kept := w.view(id).Profile.Goal.Briefs; len(kept) != 2 {
+		t.Errorf("%d briefings are kept, want one for each stretch that was asked about", len(kept))
+	}
+	if _, err := w.svc.RemoveSkill(ctx, id, key.Skill); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.step(id, "Golang").Brief; got == nil || got.Focus != "From nothing." {
+		t.Errorf("back at the start, the step shows %+v, want the advice written from nothing", got)
+	}
+	b, err = w.svc.Brief(ctx, id, key, false)
+	if err != nil || b.Focus != "From nothing." || w.advisor.briefed != 2 {
+		t.Errorf("Brief() = %q, %v after %d questions, want the advice that was kept and no third question", b.Focus, err, w.advisor.briefed)
+	}
+
+	// Asked again for the same stretch, the new answer takes the place of
+	// the old one and leaves the other stretch alone.
+	w.advisor.briefing = learning.Briefing{Focus: "From nothing, once more.", By: aModel}
+	if _, err := w.svc.Brief(ctx, id, key, true); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, b := range w.view(id).Profile.Goal.Briefs {
+		kept = append(kept, b.From.String()+": "+b.Focus)
+	}
+	if want := []string{"beginner: From beginner.", "none: From nothing, once more."}; !slices.Equal(kept, want) {
+		t.Errorf("kept %q, want %q", kept, want)
+	}
+}
+
+// Advice is kept for one stretch of one skill. Asking about another skill,
+// or about the same skill up to another level, leaves it where it is.
+func TestBriefKeepsEachStretchApart(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	id := w.goBackend()
+	ask := func(skill string, to catalog.Level, focus string) {
+		t.Helper()
+		w.advisor.briefing = learning.Briefing{Focus: focus, By: aModel}
+		if _, err := w.svc.Brief(ctx, id, w.key(skill, to), false); err != nil {
+			t.Fatalf("Brief(%s to %v) error: %v", skill, to, err)
+		}
+	}
+	shown := func(skill string) string {
+		t.Helper()
+		if b := w.step(id, skill).Brief; b != nil {
+			return b.Focus
+		}
+		return ""
+	}
+	aim := func(skill string, level catalog.Level) {
+		t.Helper()
+		if _, err := w.svc.AddToGoal(ctx, id, planner.Target{Skill: w.id(skill), Level: level}); err != nil {
+			t.Fatalf("AddToGoal(%s at %v) error: %v", skill, level, err)
+		}
+	}
+
+	// Two skills, each from nothing to intermediate.
+	for _, skill := range []string{"Go Testing", "PostgreSQL"} {
+		if s := w.step(id, skill); s.From != catalog.None || s.To != catalog.Intermediate {
+			t.Fatalf("%s goes from %v to %v: the test needs two steps over the same stretch", skill, s.From, s.To)
+		}
+	}
+	ask("Go Testing", catalog.Intermediate, "Table tests.")
+	ask("PostgreSQL", catalog.Intermediate, "Queries first.")
+	if got := shown("Go Testing"); got != "Table tests." {
+		t.Errorf("Go Testing shows %q after PostgreSQL was asked about, want its own advice", got)
+	}
+
+	// The same skill from the same start, up to a level further on.
+	aim("PostgreSQL", catalog.Advanced)
+	if s := w.step(id, "PostgreSQL"); s.From != catalog.None || s.To != catalog.Advanced {
+		t.Fatalf("PostgreSQL goes from %v to %v: the test needs one step from nothing to advanced", s.From, s.To)
+	}
+	if got := shown("PostgreSQL"); got != "" {
+		t.Errorf("the step to advanced shows advice written for intermediate: %q", got)
+	}
+	ask("PostgreSQL", catalog.Advanced, "Query plans.")
+	aim("PostgreSQL", catalog.Intermediate)
+	if got := shown("PostgreSQL"); got != "Queries first." {
+		t.Errorf("back at intermediate, PostgreSQL shows %q, want the advice written for that stretch", got)
+	}
+	if got := w.advisor.briefed; got != 3 {
+		t.Errorf("the advisor was asked %d times, want once for each stretch", got)
+	}
+}
+
+// Advice says what the person brings along: "you know TypeScript, which
+// covers part of the way". Once they say they do not know it, the advice is
+// not theirs any more.
+func TestBriefIsForWhatThePersonBringsAlong(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	id := w.goBackend()
+	key := w.key("Golang", catalog.Intermediate)
+	javascript, typescript := w.id("JavaScript"), w.id("TypeScript")
+
+	step := w.step(id, "Golang")
+	if len(step.Credits) != 2 {
+		t.Fatalf("%d skills make the step shorter: the test needs one that JavaScript and TypeScript both do", len(step.Credits))
+	}
+	// What the adviser was told is written down by the service, from the
+	// step, and not taken from what the adviser says about itself.
+	w.advisor.briefing = learning.Briefing{Focus: "You know TypeScript.", By: aModel, Basis: "whatever the adviser says"}
+	b, err := w.svc.Brief(ctx, id, key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := described("Go backend developer", step.Step); b.Basis != want {
+		t.Errorf("the advice is kept for\n got: %s\nwant: %s", b.Basis, want)
+	}
+	if got := w.step(id, "Golang").Brief; got == nil || got.Focus != "You know TypeScript." {
+		t.Fatalf("the step shows %+v, want the advice that was just written", got)
+	}
+
+	if _, err := w.svc.RemoveSkill(ctx, id, typescript); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.step(id, "Golang").Brief; got != nil {
+		t.Errorf("the step shows advice written for someone who knows TypeScript: %+v", got)
+	}
+	// A model wrote it, and still the next question is a new one.
+	w.advisor.briefing = learning.Briefing{Focus: "You know JavaScript.", By: aModel}
+	b, err = w.svc.Brief(ctx, id, key, false)
+	kept := w.view(id).Profile.Goal.Briefs
+	if err != nil || b.Focus != "You know JavaScript." || w.advisor.briefed != 2 {
+		t.Errorf("Brief() = %+v, %v after %d questions; want new advice from a second question", b, err, w.advisor.briefed)
+	}
+	if want := described("Go backend developer", w.step(id, "Golang").Step); b.Basis != want || strings.Contains(want, strconv.Itoa(int(typescript))+"@") {
+		t.Errorf("the new advice is kept for\n got: %s\nwant: %s, with JavaScript alone carrying over", b.Basis, want)
+	}
+	if len(kept) != 1 || kept[0].Focus != "You know JavaScript." {
+		t.Errorf("kept %+v, want the new advice in place of the old", kept)
+	}
+
+	// A step nothing makes shorter gets advice of its own as well.
+	if _, err := w.svc.RemoveSkill(ctx, id, javascript); err != nil {
+		t.Fatal(err)
+	}
+	w.advisor.briefing = learning.Briefing{Focus: "From scratch.", By: aModel}
+	if b, err = w.svc.Brief(ctx, id, key, false); err != nil || len(w.step(id, "Golang").Credits) != 0 {
+		t.Errorf("Brief() = %+v, %v; want advice for a step that nothing makes shorter", b, err)
+	}
+	if got := w.step(id, "Golang").Brief; got == nil || got.Focus != "From scratch." {
+		t.Errorf("the step shows %+v, want the advice written for someone who brings nothing along", got)
+	}
+}
+
+// described writes down a step the way the service does beside the advice
+// it keeps. The line is stored, so its shape is part of the format of the
+// file: advice an earlier version kept is found again only while the shape
+// stays what it is here.
+func described(goal string, step planner.Step) string {
+	why := string(step.Origin)
+	if step.Origin == planner.Prerequisite {
+		for i, id := range step.NeededBy {
+			sep := ","
+			if i == 0 {
+				sep = ":"
+			}
+			why += sep + strconv.Itoa(int(id))
+		}
+	}
+	var credits []string
+	for _, c := range step.Credits {
+		credit := fmt.Sprintf("%d@%s", c.From, c.Level)
+		if c.Planned {
+			credit += "+planned"
+		}
+		credits = append(credits, credit)
+	}
+	return fmt.Sprintf("why=%s effort=%s carries-over=%s goal=%s", why, step.Effort, strings.Join(credits, ","), goal)
+}
+
+// Advice says why a step is on the path, "Kubernetes builds on this", and
+// what will carry over by the time it is reached. When either changes, the
+// advice is about a step that is no longer there, and the stretch it covers
+// is asked about again.
+func TestBriefIsForTheStepAsItWasDescribed(t *testing.T) {
+	t.Parallel()
+
+	// advise asks for advice on the open stretch of a skill and checks
+	// that the step shows it.
+	advise := func(t *testing.T, w *world, id uuid.UUID, skill, focus string) learning.StepView {
+		t.Helper()
+		step := w.step(id, skill)
+		w.advisor.briefing = learning.Briefing{Focus: focus, By: aModel}
+		b, err := w.svc.Brief(t.Context(), id, step.Key(), false)
+		if err != nil {
+			t.Fatalf("Brief(%s) error: %v", skill, err)
+		}
+		if want := described(w.view(id).Profile.Goal.Title, step.Step); b.Basis != want {
+			t.Errorf("the advice on %s is kept for\n got: %s\nwant: %s", skill, b.Basis, want)
+		}
+		if got := w.step(id, skill).Brief; got == nil || got.Focus != focus {
+			t.Fatalf("the step shows %+v, want the advice that was just written", got)
+		}
+		return step
+	}
+	// again checks that the stretch gets advice of its own when asked.
+	again := func(t *testing.T, w *world, id uuid.UUID, skill string) {
+		t.Helper()
+		asked := w.advisor.briefed
+		advise(t, w, id, skill, "Written for the step as it is now.")
+		if w.advisor.briefed != asked+1 {
+			t.Errorf("the adviser was asked %d times more, want once", w.advisor.briefed-asked)
+		}
+	}
+
+	t.Run("a step that something builds on becomes an aim of its own", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.kubernetes()
+		if step := advise(t, w, id, "Docker", "Kubernetes builds on this."); step.Origin != planner.Prerequisite {
+			t.Fatalf("Docker is on the path as %q: the test needs it there for Kubernetes", step.Origin)
+		}
+
+		if _, err := w.svc.AddToGoal(t.Context(), id, planner.Target{Skill: w.id("Docker"), Level: catalog.Intermediate}); err != nil {
+			t.Fatal(err)
+		}
+		step := w.step(id, "Docker")
+		if step.Origin != planner.FromPerson {
+			t.Fatalf("Docker is on the path as %q: the test needs it there because the person put it there", step.Origin)
+		}
+		if step.Brief != nil {
+			t.Errorf("the step shows advice written for what Kubernetes builds on: %+v", step.Brief)
+		}
+		again(t, w, id, "Docker")
+	})
+
+	t.Run("one of two skills that build on a step is left out", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		django, fastAPI := w.id("Django"), w.id("FastAPI")
+		w.advisor.reading = learning.Interpretation{Targets: []learning.Target{
+			{Skill: django, Level: catalog.Beginner},
+			{Skill: fastAPI, Level: catalog.Beginner},
+		}}
+		id := w.example()
+		if _, err := w.svc.SetProjectGoal(t.Context(), id, "Two services", "One in Django and one in FastAPI."); err != nil {
+			t.Fatal(err)
+		}
+		step := advise(t, w, id, "Python", "Django and FastAPI build on this.")
+		if step.Origin != planner.Prerequisite || len(step.NeededBy) != 2 {
+			t.Fatalf("Python is on the path as %q for %v: the test needs it there for both frameworks", step.Origin, step.NeededBy)
+		}
+
+		if _, err := w.svc.DropFromGoal(t.Context(), id, fastAPI); err != nil {
+			t.Fatal(err)
+		}
+		step = w.step(id, "Python")
+		if !slices.Equal(step.NeededBy, []catalog.SkillID{django}) {
+			t.Fatalf("Python is there for %v: the test needs Django alone to build on it now", step.NeededBy)
+		}
+		if step.Brief != nil {
+			t.Errorf("the step shows advice that speaks of FastAPI: %+v", step.Brief)
+		}
+		again(t, w, id, "Python")
+	})
+
+	// What builds on a step is the reason for it only when nothing else
+	// is. A step the goal asks for keeps its advice when something that
+	// builds on it is left out.
+	t.Run("a skill that builds on an aim of the goal is left out", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.goBackend()
+		step := advise(t, w, id, "Golang", "Interfaces first.")
+		goTesting := w.id("Go Testing")
+		if step.Origin != planner.FromGoal || !slices.Contains(step.NeededBy, goTesting) {
+			t.Fatalf("Golang is on the path as %q for %v: the test needs the goal to ask for it and Go Testing to build on it", step.Origin, step.NeededBy)
+		}
+
+		if _, err := w.svc.DropFromGoal(t.Context(), id, goTesting); err != nil {
+			t.Fatal(err)
+		}
+		step = w.step(id, "Golang")
+		if slices.Contains(step.NeededBy, goTesting) {
+			t.Fatalf("Go Testing still builds on Golang: %v", step.NeededBy)
+		}
+		if step.Brief == nil || step.Brief.Focus != "Interfaces first." {
+			t.Errorf("the step shows %+v, want the advice it had", step.Brief)
+		}
+	})
+
+	t.Run("a skill that was to carry over is known by now", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id := w.example()
+		if _, err := w.svc.SetPresetGoal(t.Context(), id, "devops-engineer"); err != nil {
+			t.Fatal(err)
+		}
+		pipelines := w.id("CI/CD")
+		step := advise(t, w, id, "GitHub Actions", "By then you will know CI/CD.")
+		if len(step.Credits) != 1 || step.Credits[0].From != pipelines || !step.Credits[0].Planned {
+			t.Fatalf("what carries over to GitHub Actions: %+v; the test needs CI/CD alone, learned earlier on the path", step.Credits)
+		}
+		level := step.Credits[0].Level
+
+		if _, err := w.svc.SetSkill(t.Context(), id, learning.Known{Skill: pipelines, Level: level}); err != nil {
+			t.Fatal(err)
+		}
+		step = w.step(id, "GitHub Actions")
+		if len(step.Credits) != 1 || step.Credits[0].From != pipelines || step.Credits[0].Level != level || step.Credits[0].Planned {
+			t.Fatalf("what carries over to GitHub Actions: %+v; the test needs CI/CD alone, at the same level and known today", step.Credits)
+		}
+		if step.Brief != nil {
+			t.Errorf("the step shows advice written before CI/CD was known: %+v", step.Brief)
+		}
+		again(t, w, id, "GitHub Actions")
+	})
+}
+
+func TestBriefingEmpty(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		b    learning.Briefing
+		want bool
+	}{
+		{"nothing", learning.Briefing{}, true},
+		{"who wrote it and nothing else", learning.Briefing{Skill: 5, To: catalog.Beginner, By: aModel}, true},
+		{"white space", learning.Briefing{Focus: " \n\t"}, true},
+		{"bytes that are no text", learning.Briefing{Focus: "\x00\xff"}, true},
+		{"empty lines of practice", learning.Briefing{Practice: []string{"", " "}}, true},
+		{"empty checks", learning.Briefing{DoneWhen: []string{"\n"}}, true},
+		{"a focus", learning.Briefing{Focus: "Interfaces."}, false},
+		{"one thing to do", learning.Briefing{Practice: []string{"", "Build a tool."}}, false},
+		{"one check", learning.Briefing{DoneWhen: []string{"Your tests pass."}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tt.b.Empty(); got != tt.want {
+				t.Errorf("Empty() = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }

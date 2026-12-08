@@ -132,7 +132,7 @@ func loadGoal(ctx context.Context, q querier, id string) (*learning.Goal, error)
 		return nil, fmt.Errorf("history: %w", err)
 	}
 	g.Briefs, err = collect(ctx, q, scanBriefing, `
-		SELECT skill_id, from_level, to_level, focus, practice, done_when, source, model, notice, at
+		SELECT skill_id, from_level, to_level, focus, practice, done_when, basis, source, model, notice, at
 		FROM briefings WHERE profile_id = ? ORDER BY position`, id)
 	if err != nil {
 		return nil, fmt.Errorf("briefings: %w", err)
@@ -223,15 +223,15 @@ func saveGoal(ctx context.Context, tx *sql.Tx, id string, g *learning.Goal) erro
 		return err
 	}
 	return insert(ctx, tx, `
-		INSERT INTO briefings (profile_id, position, skill_id, from_level, to_level, focus, practice, done_when, source, model, notice, at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO briefings (profile_id, position, skill_id, from_level, to_level, focus, practice, done_when, basis, source, model, notice, at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		g.Briefs, func(i int, b learning.Briefing) ([]any, error) {
 			practice, err := encodeList(b.Practice)
 			if err != nil {
 				return nil, err
 			}
 			done, err := encodeList(b.DoneWhen)
-			return []any{id, i, b.Skill, b.From.String(), b.To.String(), b.Focus, practice, done,
+			return []any{id, i, b.Skill, b.From.String(), b.To.String(), b.Focus, practice, done, b.Basis,
 				string(b.By.Source), b.By.Model, b.By.Notice, instant(b.At)}, err
 		})
 }
@@ -359,7 +359,7 @@ func scanBriefing(rows *sql.Rows) (learning.Briefing, error) {
 		b                                    learning.Briefing
 		from, to, practice, done, source, at string
 	)
-	err := rows.Scan(&b.Skill, &from, &to, &b.Focus, &practice, &done, &source, &b.By.Model, &b.By.Notice, &at)
+	err := rows.Scan(&b.Skill, &from, &to, &b.Focus, &practice, &done, &b.Basis, &source, &b.By.Model, &b.By.Notice, &at)
 	if err != nil {
 		return b, err
 	}

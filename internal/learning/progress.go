@@ -132,10 +132,12 @@ func keys(done []Completion) []planner.StepKey {
 	return out
 }
 
-// Brief returns advice on one step of the path. Advice is kept once it has
-// been written, because asking a model again costs time and money and gives
-// a different text every time; fresh asks for a new one anyway. An advisor
-// that fails is reported as [ErrAdvisor].
+// Brief returns advice on one step of the path. What a model wrote is kept
+// and served again, because asking a model twice costs time and money and
+// gives a different text every time; fresh asks for a new answer anyway.
+// What the rules wrote in a model's place is kept to be shown, and the next
+// question goes to the advisor again: one failed call does not leave a step
+// on rule advice. An advisor that fails is reported as [ErrAdvisor].
 func (s *Service) Brief(ctx context.Context, id uuid.UUID, key planner.StepKey, fresh bool) (Briefing, error) {
 	p, err := s.store.Profile(ctx, id)
 	if err != nil {
@@ -154,13 +156,14 @@ func (s *Service) Brief(ctx context.Context, id uuid.UUID, key planner.StepKey, 
 		return Briefing{}, invalidf("%s is not a step of the path.", s.stepName(key))
 	}
 	step := w.path.Steps[i]
-	if kept, ok := g.brief(step); ok && !fresh {
+	if kept, ok := g.brief(step); ok && !fresh && kept.By.Source == FromModel {
 		return kept, nil
 	}
 
 	// As with a project description, the model answers before the profile
 	// is opened for writing.
-	answer, err := s.advisor.Brief(ctx, BriefRequest{Goal: g.Title, Step: step})
+	asked := g.asks(step)
+	answer, err := s.advisor.Brief(ctx, asked)
 	if err != nil {
 		return Briefing{}, fmt.Errorf("%w: explaining %s: %w", ErrAdvisor, s.stepName(key), err)
 	}
@@ -169,10 +172,11 @@ func (s *Service) Brief(ctx context.Context, id uuid.UUID, key planner.StepKey, 
 		Focus:    shorten(answer.Focus),
 		Practice: tidy(answer.Practice),
 		DoneWhen: tidy(answer.DoneWhen),
+		Basis:    asked.basis(),
 		By:       signed(answer.By),
 		At:       s.now(),
 	}
-	if b.Focus == "" && len(b.Practice) == 0 && len(b.DoneWhen) == 0 {
+	if b.Empty() {
 		return Briefing{}, fmt.Errorf("%w: it had nothing to say about %s", ErrAdvisor, s.stepName(key))
 	}
 
@@ -182,8 +186,22 @@ func (s *Service) Brief(ctx context.Context, id uuid.UUID, key planner.StepKey, 
 		if current == nil || !current.Set.Equal(g.Set) {
 			return invalidf("The goal changed while the advice was being written. Open the path again.")
 		}
-		if kept, ok := current.brief(step); ok && !fresh {
-			b = kept // someone else asked meanwhile: one answer for a step is enough
+		// The same goal, and perhaps not the same path: the step may be
+		// done by now, start from another level, or be on the path for
+		// another reason and with other skills carrying over than the
+		// adviser was told about.
+		path, err := planner.Plan(s.catalog, current.request(stored.holdings()))
+		if err != nil {
+			return fmt.Errorf("learning: planning the goal of profile %s: %w", stored.ID, err)
+		}
+		same := func(st planner.Step) bool {
+			return st.Key() == key && st.From == step.From && current.asks(st).basis() == b.Basis
+		}
+		if !slices.ContainsFunc(path.Steps, same) {
+			return invalidf("The path changed while the advice was being written. Open the path again.")
+		}
+		if kept, ok := current.brief(step); ok && !fresh && kept.By.Source == FromModel {
+			b = kept // someone else asked meanwhile: one answer from a model is enough
 			return nil
 		}
 		current.keep(b)

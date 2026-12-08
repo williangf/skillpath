@@ -119,6 +119,7 @@ func full() learning.Profile {
 					Focus:    "Interfaces and errors.",
 					Practice: []string{"Write a small HTTP service.", "Read the standard library's net/http."},
 					DoneWhen: []string{"You can explain when a method needs a pointer receiver."},
+					Basis:    "why=prerequisite:5,20 effort=21h30m0s carries-over=12@expert,30@advanced+planned goal=A rate limiter for our API gateway",
 					By:       learning.Provenance{Source: learning.FromModel, Model: "a-model", Notice: "The answer was cut short."},
 					At:       morning.Add(2 * time.Minute),
 				},
@@ -224,6 +225,108 @@ func TestADatabaseKeepsItsProfilesWhenItIsReopened(t *testing.T) {
 	// Opening again must find the schema in place and leave it alone.
 	second := openAt(t, path)
 	same(t, read(t, second, alex), full())
+}
+
+// The first schema kept advice without what the adviser had been told about
+// the step. A file from then gets the column when it is opened, and the
+// advice in it matches no step: it is asked for again before it is shown to
+// someone it may not fit.
+func TestOpenBringsAnOlderDatabaseUpToDate(t *testing.T) {
+	t.Parallel()
+	current, newer := openFile(t)
+	newest := ask[int](t, newer, "PRAGMA user_version")
+	create(t, current, full())
+
+	path := filepath.Join(t.TempDir(), "profiles.db")
+	older(t, path, 1, newer)
+	if got := ask[int](t, path, "SELECT count(*) FROM pragma_table_info('briefings') WHERE name = 'basis'"); got != 0 {
+		t.Fatal("the file made from the first schema keeps what the adviser was told: it is no older file")
+	}
+
+	second := openAt(t, path)
+	if got := ask[int](t, path, "PRAGMA user_version"); got != newest || newest < 2 {
+		t.Errorf("the schema of the older file is at step %d, want %d as in a new file", got, newest)
+	}
+	want := full()
+	for i := range want.Goal.Briefs {
+		want.Goal.Briefs[i].Basis = ""
+	}
+	same(t, read(t, second, alex), want)
+
+	// And it keeps what the adviser is told from now on.
+	const told = "why=goal effort=30h0m0s carries-over= goal=A rate limiter for our API gateway"
+	want.Goal.Briefs[1].Basis = told
+	err := second.Update(t.Context(), alex, func(p *learning.Profile) error {
+		p.Goal.Briefs[1].Basis = told
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Update() error: %v", err)
+	}
+	same(t, read(t, second, alex), want)
+}
+
+// older writes a database file the way an earlier version of the program
+// left it: the schema as far as one of its steps, made from the schema
+// files themselves, holding the rows of a newer file in the columns that
+// schema has.
+func older(t *testing.T, path string, step int, newer string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("migrations", "*.sql"))
+	if err != nil || len(files) < step {
+		t.Fatalf("the schema has %d files (%v), want at least %d", len(files), err, step)
+	}
+	slices.Sort(files)
+
+	db := direct(t, path)
+	defer db.Close()
+	db.SetMaxOpenConns(1) // a file is attached to one connection, not to the pool
+	run := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), statement, args...); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	list := func(query string, args ...any) []string {
+		t.Helper()
+		rows, err := db.QueryContext(t.Context(), query, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatalf("%s: %v", query, err)
+			}
+			out = append(out, name)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return out
+	}
+
+	for _, file := range files[:step] {
+		script, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		run(string(script))
+	}
+	run(fmt.Sprintf("PRAGMA user_version = %d", step))
+
+	run("ATTACH DATABASE ? AS newer", newer)
+	tables := list("SELECT name FROM main.sqlite_schema WHERE type = 'table' ORDER BY rowid")
+	if len(tables) == 0 {
+		t.Fatal("the schema files made no table")
+	}
+	for _, table := range tables {
+		columns := strings.Join(list("SELECT name FROM pragma_table_info(?)", table), ", ")
+		run(fmt.Sprintf("INSERT INTO main.%s (%s) SELECT %s FROM newer.%s", table, columns, columns, table))
+	}
+	run("DETACH DATABASE newer")
 }
 
 func TestOpenRefusesADatabaseFromANewerProgram(t *testing.T) {
@@ -454,26 +557,40 @@ func TestAPanicInAChangeLeavesTheStoreUsable(t *testing.T) {
 // not stored as an empty list.
 func TestTextThatCannotBeStoredIsRefused(t *testing.T) {
 	t.Parallel()
-	s := open(t)
+	const noText = "a byte that is no character: \xff"
+	tests := []struct {
+		name  string
+		spoil func(*learning.Profile)
+	}{
+		{"the details of an event", func(p *learning.Profile) { p.Goal.Events[0].Details = []string{"first line", noText} }},
+		{"what to practise", func(p *learning.Profile) { p.Goal.Briefs[0].Practice = []string{noText} }},
+		{"when a step is done", func(p *learning.Profile) { p.Goal.Briefs[0].DoneWhen = []string{"first line", noText} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
 
-	p := full()
-	p.Goal.Events[0].Details = []string{"first line", "a byte that is no character: \xff"}
-	if err := s.Create(t.Context(), p); err == nil {
-		t.Fatal("Create() with text that is not UTF-8 in a list: no error")
-	}
-	if _, err := s.Profile(t.Context(), alex); !errors.Is(err, learning.ErrNotFound) {
-		t.Errorf("Profile() after the refused Create(): error = %v, want ErrNotFound", err)
-	}
+			p := full()
+			tt.spoil(&p)
+			if err := s.Create(t.Context(), p); err == nil {
+				t.Fatal("Create() with text that is not UTF-8 in a list: no error")
+			}
+			if _, err := s.Profile(t.Context(), alex); !errors.Is(err, learning.ErrNotFound) {
+				t.Errorf("Profile() after the refused Create(): error = %v, want ErrNotFound", err)
+			}
 
-	create(t, s, full())
-	err := s.Update(t.Context(), alex, func(p *learning.Profile) error {
-		p.Goal.Briefs[0].Practice = []string{"\xff"}
-		return nil
-	})
-	if err == nil {
-		t.Fatal("Update() with text that is not UTF-8 in a list: no error")
+			create(t, s, full())
+			err := s.Update(t.Context(), alex, func(p *learning.Profile) error {
+				tt.spoil(p)
+				return nil
+			})
+			if err == nil {
+				t.Fatal("Update() with text that is not UTF-8 in a list: no error")
+			}
+			same(t, read(t, s, alex), full())
+		})
 	}
-	same(t, read(t, s, alex), full())
 }
 
 func TestAProfileThatIsNotThere(t *testing.T) {
