@@ -854,6 +854,40 @@ func TestACancelledRequestStopsAtTheStore(t *testing.T) {
 	same(t, read(t, s, alex), full())
 }
 
+// A request can be told to stop at any moment of a delete, also just after
+// the row has gone. An error from the store has to mean that nothing was
+// changed, because that is what the person is told.
+func TestADeleteThatFailsRemovesNothing(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+
+	const rounds = 400
+	failed := 0
+	for round := range rounds {
+		id := uuid.New()
+		create(t, s, bare(id, "Sam Field"))
+
+		// The moment the request is told to stop moves across the time a
+		// delete takes, from before it starts to after it is done.
+		ctx, cancel := context.WithCancel(t.Context())
+		stop := time.AfterFunc(time.Duration(round%200)*5*time.Microsecond, cancel)
+		err := s.Delete(ctx, id)
+		stop.Stop()
+		cancel()
+
+		_, after := s.Profile(t.Context(), id)
+		switch gone := errors.Is(after, learning.ErrNotFound); {
+		case err != nil && gone:
+			t.Fatalf("round %d: Delete() error = %v, and the profile is gone all the same", round, err)
+		case err == nil && !gone:
+			t.Fatalf("round %d: Delete() reported no error, and the profile is still there (Profile() error = %v)", round, after)
+		case err != nil:
+			failed++
+		}
+	}
+	t.Logf("%d of %d deletes were told to stop in time", failed, rounds)
+}
+
 func TestAProfileThatWasTamperedWithIsReported(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

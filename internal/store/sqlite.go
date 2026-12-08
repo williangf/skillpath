@@ -285,14 +285,26 @@ func (s *SQLite) Update(ctx context.Context, id uuid.UUID, change func(*learning
 }
 
 // Delete removes a profile and everything that belongs to it.
+//
+// It is one statement, and it still runs in a transaction like every other
+// write. By itself it could remove the profile and then report the error of
+// a context that ended a moment later, and an error from the store has to
+// mean that nothing was changed.
 func (s *SQLite) Delete(ctx context.Context, id uuid.UUID) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id.String())
-	if err != nil {
+	found := false
+	err := s.transact(ctx, nil, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id.String())
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		found = n > 0
+		return err
+	})
+	switch {
+	case err != nil:
 		return fmt.Errorf("store: deleting profile %s: %w", id, err)
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("store: deleting profile %s: %w", id, err)
-	} else if n == 0 {
+	case !found:
 		return learning.ErrNotFound
 	}
 	return nil
