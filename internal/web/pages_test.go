@@ -1222,13 +1222,28 @@ func TestEveryStepSaysWhatThePlanSays(t *testing.T) {
 			say("started", fmt.Sprintf("%s of %s %s logged %s planned",
 				phrase.Hours(st.Spent), phrase.Hours(st.Effort), phrase.Hours(st.Spent), phrase.Hours(st.Effort)))
 		}
+		// Skills that carry the same things over are named together, and
+		// what they carry over is said once.
+		var notes []string
+		from := make(map[string][]string)
 		for _, c := range st.Credits {
 			words := s.skills.Name(c.From) + " at " + c.Level.String()
 			if c.Planned {
-				words += ", from earlier on this path,"
+				words += " (from earlier on this path)"
 				kinds["shorter for what comes earlier"]++
 			}
-			said = append(said, words+" makes this shorter. "+c.Note)
+			if _, ok := from[c.Note]; !ok {
+				notes = append(notes, c.Note)
+			}
+			from[c.Note] = append(from[c.Note], words)
+		}
+		for _, note := range notes {
+			verb := " makes"
+			if len(from[note]) > 1 {
+				verb = " make"
+				kinds["shorter for several skills at once"]++
+			}
+			said = append(said, phrase.List(from[note])+verb+" this shorter. "+note)
 		}
 		if len(st.Unmet) > 0 {
 			var lacks []string
@@ -1290,7 +1305,8 @@ func TestEveryStepSaysWhatThePlanSays(t *testing.T) {
 	// The comparison above is only as good as the plan it ran on.
 	for _, kind := range []string{
 		"next", "moved to the front", "covered by the time logged", "late for the deadline",
-		"shorter for what is known", "shorter for what comes earlier", "needed by another skill",
+		"shorter for what is known", "shorter for what comes earlier", "shorter for several skills at once",
+		"needed by another skill",
 		"added by the person", "started", "built on something left out", "after another step",
 		"a later stretch of its skill",
 	} {

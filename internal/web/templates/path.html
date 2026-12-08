@@ -93,7 +93,7 @@
 
         {{with .Credits}}
         <ul class="credits">
-          {{range .}}<li><b>{{.Name}}</b> at {{.Level}}{{if .Planned}}, from earlier on this path,{{end}} makes this shorter. {{.Note}}</li>{{end}}
+          {{range .}}<li>{{range .From}}{{.Lead}}<b>{{.Name}}</b> at {{.Level}}{{if .Planned}} (from earlier on this path){{end}}{{end}} {{if gt (len .From) 1}}make{{else}}makes{{end}} this shorter. {{.Note}}</li>{{end}}
         </ul>
         {{end}}
 

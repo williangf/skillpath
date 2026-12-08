@@ -458,12 +458,50 @@ type stepRow struct {
 	Brief     *briefView
 }
 
-// creditRow is a skill that makes a step shorter.
+// creditRow is what makes a step shorter: a skill, or several that carry the
+// same things over, and the note on what those are.
 type creditRow struct {
+	From []creditFrom
+	Note string
+}
+
+// creditFrom is one of the skills of a creditRow.
+type creditFrom struct {
+	Lead    string // what stands between it and the skill before it in a list
 	Name    string
 	Level   string
 	Planned bool // learned earlier on this path, not known today
-	Note    string
+}
+
+// creditRows says what shortens a step, a note at a time. Skills that carry
+// the same things over share a row, so that a note is read once; the rows
+// keep the order the plan gives its credits, the strongest first.
+func creditRows(c *catalog.Catalog, credits []planner.Credit) []creditRow {
+	var rows []creditRow
+	rowOf := make(map[string]int)
+	for _, credit := range credits {
+		i, ok := rowOf[credit.Note]
+		if !ok {
+			i = len(rows)
+			rowOf[credit.Note] = i
+			rows = append(rows, creditRow{Note: credit.Note})
+		}
+		rows[i].From = append(rows[i].From, creditFrom{
+			Name: c.Name(credit.From), Level: credit.Level.String(), Planned: credit.Planned,
+		})
+	}
+	for _, row := range rows {
+		for i := range row.From {
+			switch i {
+			case 0:
+			case len(row.From) - 1:
+				row.From[i].Lead = " and "
+			default:
+				row.From[i].Lead = ", "
+			}
+		}
+	}
+	return rows
 }
 
 type briefView struct {
@@ -574,11 +612,7 @@ func (s *Server) pathView(v learning.View) *pathView {
 		case planner.FromPerson:
 			row.Origin = "Added by you"
 		}
-		for _, c := range st.Credits {
-			row.Credits = append(row.Credits, creditRow{
-				Name: s.catalog.Name(c.From), Level: c.Level.String(), Planned: c.Planned, Note: c.Note,
-			})
-		}
+		row.Credits = creditRows(s.catalog, st.Credits)
 		unmet := make([]string, len(st.Unmet))
 		for j, u := range st.Unmet {
 			unmet[j] = s.catalog.Name(u.Skill) + " at " + u.Level.String()
