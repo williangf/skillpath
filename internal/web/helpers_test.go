@@ -55,6 +55,7 @@ type setup struct {
 	Model   learning.Advisor // a language model, put in front of the rules
 	Advisor learning.Advisor // takes the place of the whole advisor, rules included
 	Store   learning.Store   // takes the place of the SQLite file
+	Deaf    bool             // the SQLite file does its work whatever the context says
 	Demo    bool             // add the controls for a demonstration
 }
 
@@ -89,6 +90,9 @@ func newSite(t *testing.T, cfg setup) *site {
 			}
 		})
 		profiles = db
+		if cfg.Deaf {
+			profiles = deaf{db}
+		}
 	}
 
 	s := &site{t: t, skills: skills, log: &logBook{}}
@@ -674,6 +678,47 @@ func (m *model) Brief(context.Context, learning.BriefRequest) (learning.Briefing
 	briefing := m.briefing
 	briefing.By = byModel
 	return briefing, nil
+}
+
+// deaf is a store that does its work whatever the context says. It stands
+// for the moment in which a call had already passed the store when its
+// request was told to stop.
+type deaf struct{ inner learning.Store }
+
+func (d deaf) Create(ctx context.Context, p learning.Profile) error {
+	return d.inner.Create(context.WithoutCancel(ctx), p)
+}
+
+func (d deaf) Profile(ctx context.Context, id uuid.UUID) (learning.Profile, error) {
+	return d.inner.Profile(context.WithoutCancel(ctx), id)
+}
+
+func (d deaf) Profiles(ctx context.Context) ([]learning.Summary, error) {
+	return d.inner.Profiles(context.WithoutCancel(ctx))
+}
+
+func (d deaf) Update(ctx context.Context, id uuid.UUID, change func(*learning.Profile) error) error {
+	return d.inner.Update(context.WithoutCancel(ctx), id, change)
+}
+
+func (d deaf) Delete(ctx context.Context, id uuid.UUID) error {
+	return d.inner.Delete(context.WithoutCancel(ctx), id)
+}
+
+// interrupted is an advisor whose question is cut short. Asked anything, it
+// has the request told to stop, by the function it is, and then gives up the
+// way an advisor does that was waiting for a model: with what its context
+// says.
+type interrupted func()
+
+func (stop interrupted) Interpret(ctx context.Context, _ learning.Project) (learning.Interpretation, error) {
+	stop()
+	return learning.Interpretation{}, ctx.Err()
+}
+
+func (stop interrupted) Brief(ctx context.Context, _ learning.BriefRequest) (learning.Briefing, error) {
+	stop()
+	return learning.Briefing{}, ctx.Err()
 }
 
 // errDown is what a model that cannot be reached fails with.

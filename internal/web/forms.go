@@ -34,10 +34,11 @@ func (s *Server) finish(w http.ResponseWriter, r *http.Request, to string, out l
 
 // refuse sends the browser to a page with the reason a change was not
 // made, when the reason is one the person can do something about. Any other
-// error is returned as it is.
+// error is returned as it is, and so is every error of a request that was
+// told to stop: the page the browser would be sent to is not coming.
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, to string, err error) error {
 	n, ok := refusal(err)
-	if !ok || gone(r) {
+	if !ok || ended(r) {
 		return err
 	}
 	s.logAdvisor(r, err)
@@ -161,7 +162,7 @@ func (s *Server) setProjectGoal(w http.ResponseWriter, r *http.Request) error {
 	out, err := s.svc.SetProjectGoal(r.Context(), id, name, description)
 	if err != nil {
 		n, ok := refusal(err)
-		if !ok || gone(r) {
+		if !ok || ended(r) {
 			return err
 		}
 		// A description takes a while to write. Where another form would

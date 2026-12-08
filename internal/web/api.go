@@ -354,7 +354,7 @@ func (s *Server) apiError(w http.ResponseWriter, r *http.Request, err error) {
 		w.WriteHeader(statusClientGone)
 		return
 	}
-	p := explain(err)
+	p, err := explainTo(r, err)
 	s.logFailure(r, p, err)
 	if err := writeJSON(w, p.Status, errorWire{Error: errorBody{Code: p.Code, Message: p.Message}}); err != nil {
 		s.log.ErrorContext(r.Context(), "the error could not be written", "route", route(r), "err", err)

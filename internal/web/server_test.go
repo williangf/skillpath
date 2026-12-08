@@ -543,7 +543,8 @@ func TestARequestWhoseSenderHasGone(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		advisor learning.Advisor
+		asked   bool // the sender leaves while the advisor is asked, not before
+		step    bool // the request is about the first step of the path, not the profile
 		request func(ctx context.Context, base string) *http.Request
 		route   string
 	}{
@@ -576,12 +577,21 @@ func TestARequestWhoseSenderHasGone(t *testing.T) {
 			route: `route="POST /p/{id}/goal/project"`,
 		},
 		{
-			name:    "a project the advisor was still reading",
-			advisor: &model{err: context.Canceled},
+			name:  "a project the advisor was still reading",
+			asked: true,
 			request: func(ctx context.Context, base string) *http.Request {
 				return formRequest(ctx, base+"/goal/project", "description=A+REST+API+in+Go.")
 			},
 			route: `route="POST /p/{id}/goal/project"`,
+		},
+		{
+			name:  "a step the advisor was still explaining",
+			asked: true,
+			step:  true,
+			request: func(ctx context.Context, step string) *http.Request {
+				return formRequest(ctx, step+"/brief", "")
+			},
+			route: `route="POST /p/{id}/steps/{skill}/{level}/brief"`,
 		},
 		{
 			name: "an API call",
@@ -594,17 +604,132 @@ func TestARequestWhoseSenderHasGone(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, setup{Advisor: tt.advisor})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var advisor learning.Advisor
+			if tt.asked {
+				advisor = interrupted(cancel)
+			} else {
+				cancel()
+			}
+			s := newSite(t, setup{Advisor: advisor})
 			id := s.withGoal()
 			before := s.profile(id)
+			base := "/p/" + id.String()
+			if tt.step {
+				base = stepAddress(id, s.firstStep(id).Key())
+			}
 
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			res := s.browser().send(tt.request(ctx, "/p/"+id.String()))
+			res := s.browser().send(tt.request(ctx, base))
 			if res.Status != statusClientGone || res.Body != "" || len(res.Set) != 0 {
 				t.Errorf("status %d, %d bytes and %d cookies; want %d and nothing else", res.Status, len(res.Body), len(res.Set), statusClientGone)
 			}
 			if logged := s.log.lines("msg=request", "status=499", tt.route); len(logged) != 1 {
+				t.Errorf("the log holds %d lines for the request, want 1:\n%s", len(logged), s.log)
+			}
+			if logged := s.log.lines("level=ERROR"); len(logged) != 0 {
+				t.Errorf("the log reports a failure, and nothing failed: %q", logged)
+			}
+			if logged := s.log.lines("the advisor gave no answer"); len(logged) != 0 {
+				t.Errorf("the log blames the advisor for a sender who left: %q", logged)
+			}
+			if after := s.profile(id); len(after.Skills) != len(before.Skills) || after.Goal.Title != before.Goal.Title {
+				t.Errorf("the profile changed: %d skills towards %q, want %d towards %q",
+					len(after.Skills), after.Goal.Title, len(before.Skills), before.Goal.Title)
+			}
+		})
+	}
+}
+
+// A request that is still open when the service has to stop is told to stop
+// waiting, the way one whose sender left is. Its sender has not gone
+// anywhere, though, and reads why nothing came of it. Nothing was changed,
+// and nothing failed.
+func TestARequestTheServiceCouldNotWaitFor(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		asked   bool // the service stops while the advisor is asked, not before
+		step    bool // the request is about the first step of the path, not the profile
+		request func(ctx context.Context, base string) *http.Request
+		route   string
+		says    string
+	}{
+		{
+			name: "a page",
+			request: func(ctx context.Context, base string) *http.Request {
+				return httptest.NewRequestWithContext(ctx, http.MethodGet, base, nil)
+			},
+			route: `route="GET /p/{id}"`,
+			says:  "<h1>The service is stopping</h1>",
+		},
+		{
+			name: "a form",
+			request: func(ctx context.Context, base string) *http.Request {
+				return formRequest(ctx, base+"/skills", "skill=Golang&level=beginner")
+			},
+			route: `route="POST /p/{id}/skills"`,
+			says:  "<h1>The service is stopping</h1>",
+		},
+		{
+			name:  "a project the advisor was still reading",
+			asked: true,
+			request: func(ctx context.Context, base string) *http.Request {
+				return formRequest(ctx, base+"/goal/project", "description=A+REST+API+in+Go.")
+			},
+			route: `route="POST /p/{id}/goal/project"`,
+			says:  "It was stopped while it worked on this, and nothing was changed.",
+		},
+		{
+			name:  "a step the advisor was still explaining",
+			asked: true,
+			step:  true,
+			request: func(ctx context.Context, step string) *http.Request {
+				return formRequest(ctx, step+"/brief", "")
+			},
+			route: `route="POST /p/{id}/steps/{skill}/{level}/brief"`,
+			says:  "<h1>The service is stopping</h1>",
+		},
+		{
+			name: "an API call",
+			request: func(ctx context.Context, base string) *http.Request {
+				return httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/profiles/"+strings.TrimPrefix(base, "/p/")+"/plan", nil)
+			},
+			route: `route="GET /api/v1/profiles/{id}/plan"`,
+			says:  `{"error":{"code":"stopping","message":"It was stopped while it worked on this, and nothing was changed. Try again in a moment."}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, end := context.WithCancelCause(t.Context())
+			defer end(nil)
+			var advisor learning.Advisor
+			if tt.asked {
+				advisor = interrupted(func() { end(web.ErrStopping) })
+			} else {
+				end(web.ErrStopping)
+			}
+			s := newSite(t, setup{Advisor: advisor})
+			id := s.withGoal()
+			before := s.profile(id)
+			base := "/p/" + id.String()
+			if tt.step {
+				base = stepAddress(id, s.firstStep(id).Key())
+			}
+
+			res := s.browser().send(tt.request(ctx, base))
+			if res.Status != http.StatusServiceUnavailable || !strings.Contains(res.Body, tt.says) {
+				t.Errorf("status %d, want %d and a body that says %q:\n%s", res.Status, http.StatusServiceUnavailable, tt.says, res.Body)
+			}
+			if len(res.Set) != 0 {
+				t.Errorf("the answer leaves a note for a next page, and none is coming: %v", res.Set)
+			}
+			if logged := s.log.lines("the advisor gave no answer"); len(logged) != 0 {
+				t.Errorf("the log blames the advisor for a stop: %q", logged)
+			}
+			if logged := s.log.lines("msg=request", "status=503", tt.route); len(logged) != 1 {
 				t.Errorf("the log holds %d lines for the request, want 1:\n%s", len(logged), s.log)
 			}
 			if logged := s.log.lines("level=ERROR"); len(logged) != 0 {
@@ -616,4 +741,52 @@ func TestARequestWhoseSenderHasGone(t *testing.T) {
 			}
 		})
 	}
+
+	// A reason the sender can act on is still the reason they are given.
+	t.Run("a request that could not be read anyway", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, setup{})
+
+		ctx, end := context.WithCancelCause(t.Context())
+		end(web.ErrStopping)
+		res := s.browser().send(jsonRequest(ctx, "/api/v1/plan", "{"))
+		if res.Status != http.StatusBadRequest || !strings.Contains(res.Body, `"code":"unreadable"`) {
+			t.Errorf("status %d, want %d and the reason the body could not be read:\n%s", res.Status, http.StatusBadRequest, res.Body)
+		}
+	})
+
+	// A change that needs a goal leads to the page where one is picked,
+	// with a note. During a stop that page is not coming either.
+	t.Run("a change that needs a goal first", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, setup{Deaf: true})
+		id := s.example() // a profile without a goal
+
+		ctx, end := context.WithCancelCause(t.Context())
+		end(web.ErrStopping)
+		res := s.browser().send(formRequest(ctx, "/p/"+id.String()+"/pace", "hours=1&days=mon"))
+		if res.Status != http.StatusNotFound || !res.has("No goal yet") {
+			t.Errorf("status %d, want %d and the word that there is no goal yet:\n%s", res.Status, http.StatusNotFound, res.Body)
+		}
+		if to := res.Header.Get("Location"); to != "" || len(res.Set) != 0 {
+			t.Errorf("the answer sends its reader on to %q with %d notes, and no next page is coming", to, len(res.Set))
+		}
+	})
+
+	// Something else can go wrong in those last moments. The sender is told
+	// about the stop all the same, and the log keeps what it was.
+	t.Run("a request that failed of something else", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, setup{Store: broken{err: errors.New("the disk is full")}})
+
+		ctx, end := context.WithCancelCause(t.Context())
+		end(web.ErrStopping)
+		res := s.browser().send(httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+		if res.Status != http.StatusServiceUnavailable || !res.has("The service is stopping") {
+			t.Errorf("status %d, want %d and the word that the service is stopping:\n%s", res.Status, http.StatusServiceUnavailable, res.Body)
+		}
+		if logged := s.log.lines("level=ERROR", "the disk is full"); len(logged) != 1 {
+			t.Errorf("the log holds %d lines that say what failed, want 1:\n%s", len(logged), s.log)
+		}
+	})
 }
