@@ -510,13 +510,22 @@ func TestDayAsText(t *testing.T) {
 		t.Errorf("Unmarshal() = %+v, want the same dates back", back)
 	}
 
-	for _, bad := range []string{"07/12/2026", "2026-13-01", "tomorrow"} {
-		if _, err := planner.ParseDay(bad); err == nil {
-			t.Errorf("ParseDay(%q) succeeded", bad)
+	// The last of these is a date, and the one a Day cannot hold: it would
+	// read as no date.
+	for _, bad := range []string{"07/12/2026", "2026-13-01", "tomorrow", "1970-01-01"} {
+		if d, err := planner.ParseDay(bad); err == nil {
+			t.Errorf("ParseDay(%q) = %v, want an error", bad, d)
 		}
 	}
-	if err := json.Unmarshal([]byte(`{"start":"soon"}`), &back); err == nil {
-		t.Error("Unmarshal() accepted a date that is not one")
+	for text, want := range map[string]planner.Day{"1970-01-02": 1, "1969-12-31": -1} {
+		if d, err := planner.ParseDay(text); err != nil || d != want {
+			t.Errorf("ParseDay(%q) = %v, %v; want day %d", text, d, err, want)
+		}
+	}
+	for _, bad := range []string{`{"start":"soon"}`, `{"deadline":"1970-01-01"}`} {
+		if err := json.Unmarshal([]byte(bad), &back); err == nil {
+			t.Errorf("Unmarshal(%s) accepted a date that is not one", bad)
+		}
 	}
 }
 

@@ -25,13 +25,19 @@ func DayOf(t time.Time) Day {
 	return Date(t.Date())
 }
 
-// ParseDay reads a date written as 2006-01-02.
+// ParseDay reads a date written as 2006-01-02. It refuses the one date a
+// Day cannot tell from no date at all, 1 January 1970: read as a Day, a
+// deadline on it would be no deadline, and nobody would be told.
 func ParseDay(s string) (Day, error) {
 	t, err := time.Parse(dayLayout, s)
 	if err != nil {
 		return 0, fmt.Errorf("planner: %q is not a date like 2006-01-02", s)
 	}
-	return DayOf(t), nil
+	d := DayOf(t)
+	if d.IsZero() {
+		return 0, fmt.Errorf("planner: %s is the day that dates are counted from, and cannot be used as one", s)
+	}
+	return d, nil
 }
 
 const secondsPerDay = 24 * 60 * 60
