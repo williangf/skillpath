@@ -59,4 +59,7 @@ fi
 step "repository rules"
 scripts/check-repo
 
+step "hook regression tests"
+scripts/test-hooks
+
 printf '\nall checks passed\n'

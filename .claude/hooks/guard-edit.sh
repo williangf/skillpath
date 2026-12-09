@@ -28,7 +28,7 @@ case "$relative" in
   .env | .env.* | */.env | */.env.*)
     decide deny "Secrets live in the environment, never in a file inside the repository."
     ;;
-  scripts/check | scripts/check-repo | .githooks/* | .github/workflows/* | .claude/settings.json | .claude/hooks/*)
+  scripts/check | scripts/check-repo | scripts/test-hooks | .githooks/* | .github/workflows/* | .claude/settings.json | .claude/hooks/*)
     decide ask "This file is part of the quality gate. A change here needs the human's approval."
     ;;
 esac

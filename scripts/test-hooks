@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+#
+# Regression tests for .claude/hooks/guard-bash.sh.
+# Feeds prohibited and legitimate commands through the hook as JSON on stdin
+# and verifies the permissionDecision matches what is expected.
+#
+# Requires jq (as the hook itself does). In CI, a missing jq fails the check;
+# on a local machine without jq, the suite skips so a Go-only check still runs.
+#
+# Usage: scripts/test-hooks
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if ! command -v jq >/dev/null 2>&1; then
+  if [[ -n "${CI:-}" ]]; then
+    echo "FAIL: jq is required to run scripts/test-hooks in CI" >&2
+    exit 1
+  fi
+  echo "SKIP: jq is not installed; skipping Claude hook regression tests"
+  exit 0
+fi
+
+hook=.claude/hooks/guard-bash.sh
+if [[ ! -x "$hook" ]]; then
+  echo "FAIL: $hook is missing or not executable" >&2
+  exit 1
+fi
+
+passed=0
+failed=0
+
+check_case() {
+  local want=$1
+  local cmd=$2
+  local output decision
+
+  output=$(jq -n --arg c "$cmd" '{tool_input: {command: $c}}' | "$hook")
+  if [[ -z "$output" ]]; then
+    decision=allow
+  else
+    decision=$(jq -r '.hookSpecificOutput.permissionDecision // "invalid"' <<<"$output")
+  fi
+
+  if [[ "$decision" != "$want" ]]; then
+    printf 'FAIL: expected %-5s got %-7s for: %s\n' "$want" "$decision" "$cmd" >&2
+    failed=$((failed + 1))
+  else
+    passed=$((passed + 1))
+  fi
+}
+
+# --- Prohibited git push commands (force push / remote deletion) -------------
+check_case deny "git push --force origin main"
+check_case deny "git push -f origin main"
+check_case deny "git push -uf origin main"
+check_case deny "git push --force-with-lease origin main"
+check_case deny "git push --force-with-lease=main origin main"
+check_case deny "git push --force-if-includes origin main"
+check_case deny "git push --mirror origin"
+check_case deny "git push --delete origin feature"
+check_case deny "git push -d origin feature"
+check_case deny "git push -ud origin feature"
+check_case deny "git push --prune origin"
+check_case deny "git push origin +main"
+check_case deny "git push origin +HEAD"
+check_case deny "git push origin +HEAD:main"
+check_case deny "git push origin '+main'"
+check_case deny 'git push origin "+refs/heads/main"'
+check_case deny "git push origin :old-branch"
+check_case deny "git push origin -- +main"
+check_case deny "git -C repo push origin +main"
+check_case deny "git status && git push origin +main"
+check_case deny $'echo ok\ngit push origin +main'
+
+# --- Prohibited history-rewriting and hook-bypassing commands ----------------
+check_case deny "git rebase main"
+check_case deny "git commit --amend -m fix"
+check_case deny "git reset --hard HEAD~1"
+check_case deny "git merge --squash feature"
+check_case deny "git branch -D old-branch"
+check_case deny "git checkout --orphan clean"
+check_case deny "git commit --no-verify -m fix"
+check_case deny "git commit -nm fix"
+check_case deny "git config core.hooksPath /dev/null"
+
+# --- Prohibited secret-printing commands -------------------------------------
+check_case deny "cat .env"
+check_case deny "head .env.local"
+check_case deny "echo \$ANTHROPIC_API_KEY"
+check_case deny "env"
+check_case deny "printenv"
+check_case deny "set"
+check_case deny "export -p"
+check_case deny "echo ok && env"
+
+# --- Legitimate git and development workflows --------------------------------
+check_case allow "git push"
+check_case allow "git push origin main"
+check_case allow "git push -u origin main"
+check_case allow "git push -u origin feat/new-ui"
+check_case allow "git push --tags origin"
+check_case allow "git push --follow-tags origin main"
+check_case allow "git push --dry-run origin main"
+check_case allow "git push origin feat/c++"
+check_case allow "git push origin HEAD:refs/heads/feature"
+check_case allow "git push https://github.com/example/repo.git main"
+check_case allow "git push git@github.com:example/repo.git main"
+check_case allow "git push origin main && rm -f /tmp/build.log"
+check_case allow "git push origin main && echo +done"
+check_case allow "git push origin main && echo :done"
+check_case allow 'git commit -m "fix: block +main force push"'
+check_case allow "git commit -m fix && ls -n"
+check_case allow "git branch -d merged-branch"
+check_case allow "git reset --soft HEAD~1"
+check_case allow 'echo "the value was set"'
+check_case allow "env FOO=1 go test ./..."
+check_case allow "go test -race ./..."
+
+if ((failed > 0)); then
+  printf '%d passed, %d failed\n' "$passed" "$failed" >&2
+  exit 1
+fi
+printf 'hook tests passed (%d cases)\n' "$passed"
